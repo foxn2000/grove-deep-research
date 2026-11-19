@@ -44,7 +44,6 @@ chatgpt/
 - Codex CLI にログイン済みで、Luna と GPT シリーズの最新の Terra を使えること。数理モデルを解く実験役には GPT シリーズの最新の Sol を使う。モデルの設定値は系統名(`luna` など)で書き、実行時に `scripts/models.py` が最新版の slug に解決する
 - Python 3。スクリプトは標準ライブラリだけで動く
 - PDF を読む処理(`cite_check.py`、`pdf_pages.py`)は macOS の swift を使う
-- 執筆の段で、文章規範のスキル yomiyasu、japanese-tech-writing-gen、cognitive-rhythm-writing を `~/.claude/skills/` から読む。この 3 本はこのリポジトリに含まない
 
 Codex が使えない環境では、`config.json` の `worker` を `claude` にして検索役を Haiku で回す(`references/explorer.md` 1 節)。Claude の役を Codex に移すモード(`role_backend: "codex"`)もある(`references/codex_roles.md`)。
 
@@ -53,6 +52,10 @@ Codex が使えない環境では、`config.json` の `worker` を `claude` に�
 - Claude Code 版：Codex CLI(Luna)か、Haiku のサブエージェント
 - Codex 版：別プロセスの `codex exec`(Luna)か `claude -p --model haiku`
 - ChatGPT 版：Pro モードの並列エージェント
+
+### あわせて入れるスキル
+
+grove-insight を最大限使うには、文章規範のスキル yomiyasu、japanese-tech-writing-gen、cognitive-rhythm-writing が必要である。執筆の段でこの 3 本を `~/.claude/skills/` から読む。3 本はこのリポジトリに含まないので、別に入れておく。
 
 ## 導入
 
@@ -93,18 +96,6 @@ grove-insight は始める前に、検索役の本数、同時実行数、使う
 6. **出す**：`report.md` と `report.html` を作る。HTML は本文を先に置き、エージェントの動作は末尾の付録にまとめる
 
 Codex の検索役、統合役、実験役の実行記録(推論の要約、検索、ツールの出力、トークン数)は、ノードごとに `trajectory/` へ保存する。
-
-## 動作確認の状況
-
-確認したこと:
-
-- `scripts/` の 13 本は、Python 3.13 で `--help` が通る(`trajectory.py` は使い方を表示して終了コード 2 を返す)
-- `grove.py run --dry`(検索役と判定役を偽物にして課金なしで回すモード)で、木の伸び方、節目の要約、検索役への指示の生成、事実の系統の列を確かめた
-
-確認していないこと:
-
-- grove-insight と grove-search の調査を、実際の検索役で通しで回すこと
-- 組み立て以降の所要時間と費用。SKILL.md の数字のうち「推定」とあるものは計測していない
 
 ## ライセンス
 
