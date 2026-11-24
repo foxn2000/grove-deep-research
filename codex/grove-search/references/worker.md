@@ -1,10 +1,10 @@
-# 検索役の選び方・起動・指示
+# 検索役の選定と起動手順
 
 ## 1. 検索役の選び方
 
-既定は Codex の GPT シリーズの最新の Luna。使えないときは最新の Claude Haiku にする。ユーザーが指定したらそれに従う。
+既定は Codex の GPT シリーズの最新の Luna である。使えないときは最新の Claude Haiku にする。ユーザーが指定したらそれに従う。
 
-Luna の slug は版ごとに変わる。`~/.codex/models_cache.json` のうち一覧に出ている(`visibility` が `hide` でない)`gpt-<版>-luna` から版が最大のものを選び、`$LUNA` に入れて渡す。起動と同じ exec の呼び出しの中で先に実行しておく。
+Luna の slug はバージョンごとに変わる。`~/.codex/models_cache.json` のうち一覧に出ている(`visibility` が `hide` でない)`gpt-<版>-luna` からバージョンが最大のものを選び、`$LUNA` に入れて渡す。起動と同じ exec の呼び出しの中で先に実行しておく。
 
 ```bash
 LUNA=$(python3 -c 'import json,os,re;ms=json.load(open(os.path.expanduser("~/.codex/models_cache.json")))["models"];v=[(tuple(map(int,g[1].split("."))),m["slug"]) for m in ms if m.get("visibility")!="hide" for g in [re.fullmatch(r"gpt-(\d+(?:\.\d+)*)-luna",m["slug"])] if g];print(max(v)[1] if v else "")')
@@ -16,14 +16,14 @@ command -v claude >/dev/null && claude auth status < /dev/null
 
 | 検索役 | Web 検索と本文取得 | 費用 |
 |---|---|---|
-| Codex + Luna(`$LUNA`) | 付属の web_search(`-c tools.web_search=true`)。検索、ページを開く、ページ内の検索ができる | ChatGPT サブスク枠 |
+| Codex + Luna(`$LUNA`) | 付属の web_search(`-c tools.web_search=true`)。検索、ページを開く操作、ページ内の検索ができる | ChatGPT サブスク枠 |
 | Haiku | `claude -p` の WebSearch / WebFetch | Claude の利用枠。費用は `out.json` の `.total_cost_usd` で検索役ごとに分かる |
 
-## 2. 起動の型
+## 2. 起動手順
 
-周ごとに `R=~/research/grove-search/<slug>/rounds/r<N>`、検索役ごとに `W=$R/<掘り筋 id>` を作り、`$W/prompt.md` に 3 節の指示を書いてから起動する。成果物はすべて `$W` に置かせる。
+周ごとに `R=~/research/grove-search/<slug>/rounds/r<N>`、検索役ごとに `W=$R/<探索ルート id>` を作り、`$W/prompt.md` に 3 節の指示を書いてから起動する。成果物はすべて `$W` に置かせる。
 
-### Codex(Luna)
+### Codex Luna の起動
 
 ```bash
 mkdir -p "$W"
@@ -33,10 +33,10 @@ mkdir -p "$W"
 echo $! > "$W/pid"
 ```
 
-- `< /dev/null` を必ず付ける。開いたままだと入力待ちで止まる。stderr の 1 行目の `Reading additional input from stdin...` は正常
+- `< /dev/null` を必ず付ける。開いたままだと入力待ちで止まる。stderr の 1 行目の `Reading additional input from stdin...` は正常である
 - `events.jsonl` に `Selected model is at capacity` が出て即終了したら、サーバー側の混雑である。1〜2 分おいて 1 回だけ再試行し、それでも駄目なら Haiku に切り替える
-- 複数を同時に起動するときは、上を `W` ごとに繰り返す
-- **Luna の検索役には、ファイルを書かせない**。親の Codex の sandbox の中では、子の codex が張る sandbox からの書き込みが拒否され、検索はできても `findings.jsonl` が書けない。`-o` の `final.txt` は codex 本体が書くので残る。そこで 3 節の雛形の「## 返却」のうち、1 文目(「作業ディレクトリに次の 2 ファイルを書く。…」)と最後の行(「最終メッセージは 10 行以内: …」)を次に差し替える。findings.jsonl と leads.jsonl の形の説明(origin を含む)は残す。最終メッセージに 2 つの表を出させ、親が分割する:
+- 複数を同時に起動するときは、上のコマンドを `W` ごとに繰り返す
+- **Luna の検索役にはファイルを書かせない**。親の Codex の sandbox の中では、子の codex が張る sandbox からの書き込みが拒否され、検索はできても `findings.jsonl` が書けない。`-o` の `final.txt` は codex 本体が書くので残る。そこで 3 節の雛形の「## 返却」のうち、1 文目(「作業ディレクトリに次の 2 ファイルを書く。…」)と最後の行(「最終メッセージは 10 行以内: …」)を次に差し替える。findings.jsonl と leads.jsonl の形の説明(origin を含む)は残す。最終メッセージに 2 つの表を出させ、親が分割する。
 
   ```text
   ファイルは書かない。最終メッセージに、次の 3 つをこの順で出す。JSON の行は行頭から書き、字下げやコードブロックで囲まない。
@@ -51,7 +51,7 @@ echo $! > "$W/pid"
   ```
 - 検索と閲覧の回数: `grep -oE '"type":"(web_search|open_page)"' "$W/events.jsonl" | sort | uniq -c`
 
-### Haiku
+### Haiku の起動
 
 ```bash
 mkdir -p "$W"
@@ -63,12 +63,12 @@ echo $! > "$W/pid"
 ```
 
 - `--tools` で Web 検索と読み書きだけに絞り、`--permission-mode dontAsk` で残りを確認なしに拒否させる。Bash も Agent も渡さない
-- 結果は `out.json` の `.result`、費用は `.total_cost_usd`、拒否されたツール呼び出しは `.permission_denials`。`.is_error` が true なら認証切れか利用上限。ログインはユーザー自身の端末で行う
+- 結果は `out.json` の `.result`、費用は `.total_cost_usd`、拒否されたツール呼び出しは `.permission_denials` である。`.is_error` が true なら認証切れか利用上限である。ログインはユーザー自身の端末で行う
 - 親の Codex の exec ツールから起動するときは、4 節の `--add-dir` が要る。これが無いと `claude` が `~/.claude` に書けずに落ちる
 
-### 完了待ち(Codex の exec ツールの待機上限)
+### 完了待ちの手順
 
-exec ツールの 1 回の呼び出しで待てるのは最長 30 分である。そして **exec の呼び出しが終わると、その中で背景に起動した検索役も止まる**。そこで 1 周分の起動と待機を 1 回の exec 呼び出しにまとめ、検索役には `timeout 1500` を付けて 25 分以内に収める。上の 2 つの起動の型には `timeout 1500` を入れてある。同じ呼び出しの末尾に次の待機を続ける。
+exec ツールの 1 回の呼び出しで待てるのは最長 30 分である。そして **exec の呼び出しが終わると、その中でバックグラウンド起動した検索役も止まる**。そこで 1 周分の起動と待機を 1 回の exec 呼び出しにまとめ、検索役には `timeout 1500` を付けて 25 分以内に収める。上の 2 つの起動の型には `timeout 1500` を入れてある。同じ呼び出しの末尾に次の待機を続ける。
 
 ```bash
 # 起動(W ごとに上の型を繰り返す)に続けて、同じ呼び出しの中で待つ
@@ -82,11 +82,11 @@ for p in "$R"/*/pid; do d=$(dirname "$p"); kill -0 "$(cat "$p")" 2>/dev/null \
   || echo "FINISHED $(basename "$d")"; done
 ```
 
-`RUNNING` が残ったまま呼び出しが終わったら、その検索役は止まっている。成果物を回収し、足りなければ掘り筋を絞って次の周で起動し直す。
+`RUNNING` が残ったまま呼び出しが終わったら、その検索役は止まっている。成果物を回収し、足りなければ探索ルートを絞って次の周で起動し直す。
 
-### 止めるとき
+### 停止手順
 
-`kill "$(cat "$W/pid")"`。`pkill -f codex` は、他のセッションを巻き込むので使わない。
+`kill "$(cat "$W/pid")"` で止める。`pkill -f codex` は他のセッションを巻き込むので使わない。
 
 ## 3. 指示の雛形
 
@@ -102,7 +102,7 @@ for p in "$R"/*/pid; do d=$(dirname "$p"); kill -0 "$(cat "$p")" 2>/dev/null \
 ## 全体の問い
 {ユーザーの問い。1〜2 文}
 
-## あなたの担当(掘り筋 {id})
+## あなたの担当(探索ルート {id})
 - 問いの型: {値を集める か 手法を探す}
 - 仮説: {答えやヒントがどこに埋まっているはずか}
 - 入口: {場、一覧ページの URL}
@@ -120,7 +120,7 @@ for p in "$R"/*/pid; do d=$(dirname "$p"); kill -0 "$(cat "$p")" 2>/dev/null \
 Web 検索ツールで検索し、ページを開いて読む。
 1. 検索語は候補をそのまま使い切るだけでなく、出てきたページの用語で言い換えて検索し直す
 2. 検索結果の一覧で止まらず、ページを開いて本文を読む
-3. 本文の中のリンク、参照文献、表、脚注、付録、変更履歴、issue や PR の議論を 2 段まで辿る。
+3. 本文の中のリンク、参照文献、表、脚注、付録、変更履歴、issue や PR の議論を 2 階層まで辿る。
    答えに近い情報は、ページの本筋より、こうした周辺に埋まっていることが多い
 4. 二次資料(まとめ、スレッド、ブログ)で見つけた値は、一次資料(論文、公式の報告書や仕様書、統計の原表、
    公式リポジトリ)まで遡って確かめ、遡った先の URL を origin に書く。遡れなければ二次資料として記録し、
@@ -160,9 +160,9 @@ leads.jsonl(まだ掘っていない手がかり):
 最終メッセージは 10 行以内: 件数、最も重要な 3 件、行き止まりになった入口(どこを、どの語で探し、何が無かったか)。
 ````
 
-## 4. 親の Codex の sandbox
+## 4. 親 Codex の sandbox 設定
 
-- 検索役の codex は API への通信と `~/.codex` への書き込みを、claude は `~/.claude` への書き込みと外部通信を要する。親の Codex の設定が `sandbox_mode = "workspace-write"` で `[sandbox_workspace_write] network_access = true` なら、通信は通る。作業ディレクトリ外への書き込みは塞がる
+- 検索役の codex は API への通信と `~/.codex` への書き込みを、claude は `~/.claude` への書き込みと外部通信を要する。親の Codex の設定が `sandbox_mode = "workspace-write"` で `[sandbox_workspace_write] network_access = true` なら、通信は通るが、作業ディレクトリ外への書き込みはできない
 - 作業場所 `~/research/grove-search/<slug>` も作業ディレクトリ外である。本体を `codex -C ~/research/grove-search` で起動するか、`--add-dir ~/research --add-dir ~/.codex --add-dir ~/.claude` を付けて起動する。`~/.codex` と `~/.claude` は、`-C` で起動したときも要る(無いと子の codex が `Operation not permitted` で即終了する)。どちらもできないときは、今の作業ディレクトリの下の `grove-search/<slug>` を作業場所にし、成果物の冒頭にその場所を書く
 - 検索役が起動直後に権限エラーや `Operation not permitted` で落ちたら、sandbox が原因である。`approval_policy = "never"` では昇格できないので、ユーザーに承認つきで本体を起動し直してもらうか、ユーザー自身の端末で起動してもらう。設定ファイルの変更はユーザーに確認してから行う
 - 子の codex を `-s danger-full-access` にして入れ子の sandbox を外す形は使わない。子エージェントの権限を広げる操作になる。2 節の「ファイルを書かせない」形で足りる

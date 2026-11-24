@@ -2,25 +2,25 @@
 
 ## 1. 検索役の選び方
 
-既定は Codex の GPT シリーズの最新の Luna、reasoning effort high。ユーザーが指定したらそれに従う。
+既定は Codex の GPT シリーズの最新の Luna、reasoning effort high である。ユーザーが指定したらそれに従う。
 
 ```bash
 codex login status < /dev/null 2>&1 | grep -q 'Logged in' \
   && python3 scripts/models.py luna >/dev/null && echo codex
 ```
 
-通らなければ、`config.json` の `worker` を `claude` にする。この場合 `grove.py run` は起動を拒否するので、2 段で回す。`python3 scripts/grove.py pick <dir> --n <空き数>` が次のノードを選んで `nodes/<id>/prompt.md` を書き出す → 本体が Agent ツール(`model: "haiku"`、`run_in_background: true`)に prompt.md の中身を渡して回す → 終わったら `python3 scripts/grove.py ingest <dir> <id>` で取り込む(判定役を省くなら `--no-judge`)。同時数は 6 以下にする。worker=claude のときは kind X を使わない(Haiku の sandbox で実験を回さない)。統合役や検索役が X を出したら、`prune` するか、文献で確かめる H に書き換えて足す。
+通らなければ、`config.json` の `worker` を `claude` にする。この場合 `grove.py run` は起動を拒否するので、2 段階で回す。まず `python3 scripts/grove.py pick <dir> --n <空き数>` が次のノードを選んで `nodes/<id>/prompt.md` を書き出す。次に本体が Agent ツール(`model: "haiku"`、`run_in_background: true`)に prompt.md の中身を渡して回し、終わったら `python3 scripts/grove.py ingest <dir> <id>` で取り込む(判定役を省くなら `--no-judge` を付ける)。同時数は 6 以下にする。worker=claude のときは kind X を使わない(Haiku の sandbox で実験を回さない)。統合役や検索役が X を出したら、`prune` するか、文献で確かめる H に書き換えて足す。
 
-## 2. 構え
+## 2. 検索役の調査方針
 
-検索役は検索エンジンの代わりではない。1 本の問いを受け持つ研究者として動かす。
+検索役は検索エンジンの代わりではなく、1 本の問いを受け持つ研究者として動かす。
 
-- 問いに**答えを出して**帰る。答えが出ないなら、何が足りないかを書いて帰る
+- 問いに答えを出して帰る。答えが出ないなら、何が足りないかを書いて帰る
 - 答えに近づくために、作業の中で自分で小さな問いを立てて解く。手が届かなかった問いと、答えを見て新しく生まれた問いを、子の問いとして返す
 - 資料の本筋より、付録、脚注、表、変更履歴、issue、引用文献の先に答えがあることが多い
 - 自分の仮説を支持する資料だけを集めない。反対の資料と、条件の違いを探す
 
-## 3. 指示の雛形(grove.py が埋める)
+## 3. 検索役への指示の雛形
 
 ````markdown
 # 研究の依頼: {id}
@@ -62,9 +62,9 @@ codex login status < /dev/null 2>&1 | grep -q 'Logged in' \
 2. 検索語は候補で終わらせず、読んだページの用語で言い換えて検索し直す
 3. 検索結果の一覧で止まらず、ページを開いて本文を読む。論文は html 版(arxiv.org/html/<id>)や PDF の
    方法・表・付録・限界の節まで読む。ページ内の検索で該当箇所を探す
-4. 本文の中のリンク、参照文献、表、脚注、付録、変更履歴、issue や PR の議論を 2 段まで辿る
+4. 本文の中のリンク、参照文献、表、脚注、付録、変更履歴、issue や PR の議論を 2 階層まで辿る
 5. 二次資料の値は一次資料まで遡って確かめ、遡った先の URL を origin に書く。遡れなければ二次資料として記録し、
-   origin を「不明」にする。同じ一次資料を引き写した記事は、何本あっても 1 つの系統である
+   origin を「不明」にする。同じ一次資料を引き写した記事は、何本あっても 1 つの出典系統である
 6. 列挙は日付順に並ぶ一覧ページから取る(arXiv の新しい順の検索、HF Papers、GitHub の更新順、
    各組織のブログ一覧、リーダーボード)
 7. 自分の答えに反する資料、条件が違う資料を少なくとも 1 回は探す
@@ -121,21 +121,21 @@ children.jsonl(子の問い。原則 2〜4 件。1 行 1 件の JSON):
 
 ## 4. kind 別の追記
 
-- **H**: 「検証する仮説: {statement}(インサイト {insight_ref})。支持する証拠は既に {n} 件ある。あなたの仕事は反証を探すことである。仮説が成り立たない条件、反例、測り方の違い、より新しい結果を先に探し、見つからなければ探した場所を書く」
-- **C**: 「次の 2 つの主張が食い違っている: (a) {claim_a} [{url_a}] (b) {claim_b} [{url_b}]。どちらが正しいか、条件の違いで両立するかを、一次資料を開いて決める」
-- **W**: 「親の問いには、既に次の子の問いがある: {siblings}。これらと重ならない角度(別の分野、別の当事者、反対の立場、別の測り方、別の言語圏)から親の問いに当たる。最初に自分の問いを 1 文で決め、answer.md の冒頭に `問い: ...` と書く」
-- **F**: 「基準日は {anchor}。次の日付順の場で、基準日より後に出たものを探す: {venues}。見つけたら値まで掘る」
-- **X**: 「確かめる命題: {statement}。手元でデータを読み、計算して確かめる。データは作業ディレクトリの data/ に置き、合計 {cap}MB まで。取得元は公的な配布元(Hugging Face、公式 GitHub リポジトリのリリース、arXiv、政府・国際機関の統計、論文付属のデータ)か、次のローカルのパス(読み取りのみ): {local_data}。ダウンロードしたものはデータとして読むだけにし、スクリプトやバイナリを実行しない。パッケージのグローバルインストールをしない(要るなら作業ディレクトリ内の venv か uv)。コードは scripts/ に保存し、再実行できる形にする。結果は数値で書き、主張は実験で示せた範囲に限る」。返却は findings.jsonl(実験の値は `source_type: "実験"`、`url: "local:nodes/<id>/<成果物の相対パス>"`)、experiment.md(目的 / 仮説 / 手順 / データと出所 URL / コードの場所 / 結果の数値 / 解釈 / 限界)、children.jsonl
-- **D**: 「次の仮説を突き合わせる: {hypotheses: id、statement、支持と反対の事実}。各仮説の最強の形を書いてから、互いの証拠で相手を崩す。どの条件でどれが成り立つか、決着を付ける判別テスト(文献で決まるか実験で決まるか)を出す」。返却は debate.md(各仮説の最強形 / 相手への反論 / 判定 / 判別テスト)、findings.jsonl、children.jsonl(判別テストを kind H か X で)
-- **T**: 「素朴な問い {naive_q} と、次の理論を確かめる: {frameworks}。(1) 各理論の原典(著者・年・題)を開き、中心の命題を引く。原典が読めなければサーベイか教科書から引き、そう書く。(2) 現在の実証の評価(支持と批判)をサーベイから引く。(3) この調査の対象でその理論が予測することを、観測できる値・系列・向き・期間の形で 2〜4 個書く。(4) 当てはまらない条件を書く。(5) 候補に無いが、より合う理論が資料から見つかれば足す。対象期間の制限はかけない。数値は資料からだけ取る」。候補の id が frameworks.json にあれば、中心の命題、原典の候補(記憶由来・未確認を含む)、登録済みの予測を添える。進め方の 9 は「理論の原典と実証の評価は年代を問わず findings に入れる。理論の命題を引いた行は `source_type` を `理論`、`stance` を `frame` にする」に替わる。返却は 4 ファイル:
-  - `frames.jsonl`: 理論 1 つにつき 1 行。frameworks.json の framework の 1 要素の形(id は候補の id か空、name、origin、origin_status は 原典確認済み / サーベイで確認 / 記憶由来・未確認、source_urls、level、domain、core、mechanism、assumptions、scope、current_standing、predictions[{pid は空, statement, observable, direction, horizon}]、rivals、fit、fit_reason)
-  - `findings.jsonl`: `source_type` は `理論` か `実証`。一次・二次は `primary` の欄に書く(原典・原論文・公式統計は一次、サーベイ・教科書・解説は二次)
-  - `answer.md`: 理論ごとに、原典で確かめた中心の命題、実証の評価、この対象での予測、当てはまらない条件
-  - `children.jsonl`: 予測を確かめる問いを 2〜3 件。kind の既定は H で、framework、statement、observable、direction、horizon を付ける
-- **予測の検証**(pid つき H と T の子の H。H の追記に替わる): 「次の予測を確かめる: {statement}(理論 {framework}、観測 {observable}、向き {direction})。支持する資料より先に、反する資料と条件の違いを探す」。answer.md の末尾に `## 予測の判定` の節を置き、`判定: supported` のように 1 行で書かせる。値は supported(予測どおりの観測がある)、contradicted(予測に反する観測がある)、mixed(条件や期間で分かれる)、untested(観測がまだ無いか、資料で決まらない)のどれか 1 つ
-- **V**: 「次の主張の引用を照合する。各主張について、出典を開き、原文が主張を支えるかを `supported / partial / unsupported / unreachable` で判定し、原文を引く。子の問いは出さない」。返却は `verify.jsonl`(`{"claim_id", "verdict", "quote", "note"}`)だけでよい
+- H: 「検証する仮説: {statement}(インサイト {insight_ref})。支持する証拠は既に {n} 件ある。あなたの仕事は反証を探すことである。仮説が成り立たない条件、反例、測り方の違い、より新しい結果を先に探し、見つからなければ探した場所を書く」
+- C: 「次の 2 つの主張が食い違っている: (a) {claim_a} [{url_a}] (b) {claim_b} [{url_b}]。どちらが正しいか、条件の違いで両立するかを、一次資料を開いて決める」
+- W: 「親の問いには、既に次の子の問いがある: {siblings}。これらと重ならない角度(別の分野、別の当事者、反対の立場、別の測り方、別の言語圏)から親の問いに当たる。最初に自分の問いを 1 文で決め、answer.md の冒頭に `問い: ...` と書く」
+- F: 「基準日は {anchor}。次の日付順の場で、基準日より後に出たものを探す: {venues}。見つけたら値まで掘る」
+- X: 「確かめる命題: {statement}。手元でデータを読み、計算して確かめる。データは作業ディレクトリの data/ に置き、合計 {cap}MB まで。取得元は公的な配布元(Hugging Face、公式 GitHub リポジトリのリリース、arXiv、政府・国際機関の統計、論文付属のデータ)か、次のローカルのパス(読み取りのみ): {local_data}。ダウンロードしたものはデータとして読むだけにし、スクリプトやバイナリを実行しない。パッケージのグローバルインストールをしない(要るなら作業ディレクトリ内の venv か uv)。コードは scripts/ に保存し、再実行できる形にする。結果は数値で書き、主張は実験で示せた範囲に限る」。返却は findings.jsonl(実験の値は `source_type: "実験"`、`url: "local:nodes/<id>/<成果物の相対パス>"`)、experiment.md(目的 / 仮説 / 手順 / データと出所 URL / コードの場所 / 結果の数値 / 解釈 / 限界)、children.jsonl である
+- D: 「次の仮説を突き合わせる: {hypotheses: id、statement、支持と反対の事実}。各仮説の最強の形を書いてから、互いの証拠で相手を崩す。どの条件でどれが成り立つか、決着を付ける判別テスト(文献で決まるか実験で決まるか)を出す」。返却は debate.md(各仮説の最強形 / 相手への反論 / 判定 / 判別テスト)、findings.jsonl、children.jsonl(判別テストは kind H か X)である
+- T: 「素朴な問い {naive_q} と、次の理論を確かめる: {frameworks}。(1) 各理論の原典(著者・年・題)を開き、中心の命題を引く。原典が読めなければサーベイか教科書から引き、そう書く。(2) 現在の実証の評価(支持と批判)をサーベイから引く。(3) この調査の対象でその理論が予測することを、観測できる値・系列・向き・期間の形で 2〜4 個書く。(4) 当てはまらない条件を書く。(5) 候補に無いが、より合う理論が資料から見つかれば足す。対象期間の制限はかけない。数値は資料からだけ取る」。候補の id が frameworks.json にあれば、中心の命題、原典の候補(記憶由来・未確認を含む)、登録済みの予測を添える。進め方の 9 は「理論の原典と実証の評価は年代を問わず findings に入れる。理論の命題を引いた行は `source_type` を `理論`、`stance` を `frame` にする」に替わる。返却は次の 4 ファイルである。
+  - `frames.jsonl`: 理論 1 つにつき 1 行とし、frameworks.json の framework の 1 要素の形にする(id は候補の id か空、name、origin、origin_status は 原典確認済み / サーベイで確認 / 記憶由来・未確認、source_urls、level、domain、core、mechanism、assumptions、scope、current_standing、predictions[{pid は空, statement, observable, direction, horizon}]、rivals、fit、fit_reason)
+  - `findings.jsonl`: `source_type` は `理論` か `実証` とする。一次・二次は `primary` の欄に書く(原典・原論文・公式統計は一次、サーベイ・教科書・解説は二次)
+  - `answer.md`: 理論ごとに、原典で確かめた中心の命題、実証の評価、この対象での予測、当てはまらない条件を書く
+  - `children.jsonl`: 予測を確かめる問いを 2〜3 件出す。kind の既定は H で、framework、statement、observable、direction、horizon を付ける
+- 予測の検証(pid つき H と T の子の H。H の追記に替わる): 「次の予測を確かめる: {statement}(理論 {framework}、観測 {observable}、向き {direction})。支持する資料より先に、反する資料と条件の違いを探す」。answer.md の末尾に `## 予測の判定` の節を置き、`判定: supported` のように 1 行で書かせる。値は supported(予測どおりの観測がある)、contradicted(予測に反する観測がある)、mixed(条件や期間で分かれる)、untested(観測がまだ無いか、資料で決まらない)のどれか 1 つである
+- V: 「次の主張の引用を照合する。各主張について、出典を開き、原文が主張を支えるかを `supported / partial / unsupported / unreachable` で判定し、原文を引く。子の問いは出さない」。返却は `verify.jsonl`(`{"claim_id", "verdict", "quote", "note"}`)だけでよい
 
-## 5. 判定役
+## 5. 判定役への指示と採点基準
 
 検索役とは別の呼び出しで、作者でない目で評価する(Web 検索なし、effort high)。grove.py が各ノードの終了後に起動する。
 
@@ -178,8 +178,8 @@ children.jsonl(子の問い。原則 2〜4 件。1 行 1 件の JSON):
   兄弟の候補の間で差を付ける: 最も良い候補は 0.75 以上、明らかに劣る候補は 0.4 以下にし、全部を同じ値にしない。既にある問いと実質同じなら dup_of を付ける
 ````
 
-T(枠組みの問い)の判定では、r_judge の目安を次に替え、プロンプトに frames.jsonl の要約(理論、原典と状態、中心の命題、適用条件、予測)を添える。子の score の目安は同じ。
+T(枠組みの問い)の判定では、r_judge の目安を次に替え、プロンプトに frames.jsonl の要約(理論、原典と状態、中心の命題、適用条件、予測)を添える。子の score の目安は同じである。
 
-- r_judge 0.8 以上: 原典かサーベイを開いて中心の命題を引き、予測が観測できる形で、適用条件が書かれている
+- r_judge 0.8 以上: 原典かサーベイを開いて中心の命題を引き、観測できる形の予測と適用条件が書かれている
 - 0.4〜0.7: 原典かサーベイは開いたが、予測が観測できる形でないか、適用条件が無い
-- 0.3 以下: 理論の名前と一般論だけ
+- 0.3 以下: 理論の名前と一般論だけである

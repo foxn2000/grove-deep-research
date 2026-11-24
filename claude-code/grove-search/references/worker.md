@@ -1,10 +1,10 @@
-# 検索役の選び方・起動・指示
+# 検索役の選定と起動手順
 
 ## 1. 検索役の選び方
 
-既定は Codex の GPT シリーズの最新の Luna。使えないときは最新の Claude Haiku にする。ユーザーが指定したらそれに従う。
+既定は Codex の GPT シリーズの最新の Luna である。使えないときは最新の Claude Haiku にする。ユーザーが指定したらそれに従う。
 
-Luna の slug は版ごとに変わる。`~/.codex/models_cache.json` のうち一覧に出ている(`visibility` が `hide` でない)`gpt-<版>-luna` から版が最大のものを選び、`$LUNA` に入れて渡す。起動する前に同じシェルで実行しておく。
+Luna の slug はバージョンごとに変わる。`~/.codex/models_cache.json` のうち一覧に出ている(`visibility` が `hide` でない)`gpt-<版>-luna` からバージョンが最大のものを選び、`$LUNA` に入れて渡す。起動する前に、次のコマンドを同じシェルで実行しておく。
 
 ```bash
 LUNA=$(python3 -c 'import json,os,re;ms=json.load(open(os.path.expanduser("~/.codex/models_cache.json")))["models"];v=[(tuple(map(int,g[1].split("."))),m["slug"]) for m in ms if m.get("visibility")!="hide" for g in [re.fullmatch(r"gpt-(\d+(?:\.\d+)*)-luna",m["slug"])] if g];print(max(v)[1] if v else "")')
@@ -15,14 +15,14 @@ codex login status < /dev/null 2>&1 | grep -q 'Logged in' \
 
 | 検索役 | Web 検索と本文取得 | 費用 |
 |---|---|---|
-| Codex + Luna(`$LUNA`) | 付属の web_search(`-c tools.web_search=true`)。検索、ページを開く、ページ内の検索ができる | ChatGPT サブスク枠 |
+| Codex + Luna(`$LUNA`) | 付属の web_search(`-c tools.web_search=true`)。検索、ページを開くこと、ページ内の検索ができる | ChatGPT サブスク枠 |
 | Haiku | Claude Code の WebSearch / WebFetch | Claude の利用枠 |
 
-## 2. 起動の型
+## 2. 起動手順
 
-周ごとに `R=~/research/grove-search/<slug>/rounds/r<N>`、検索役ごとに `W=$R/<掘り筋 id>` を作り、`$W/prompt.md` に 3 節の指示を書いてから起動する。成果物はすべて `$W` に置かせる。
+周ごとに `R=~/research/grove-search/<slug>/rounds/r<N>`、検索役ごとに `W=$R/<探索ルート id>` を作り、`$W/prompt.md` に 3 節の指示を書いてから起動する。成果物はすべて `$W` に置かせる。
 
-### Codex(Luna)
+### Codex Luna の起動
 
 ```bash
 mkdir -p "$W"
@@ -32,18 +32,18 @@ mkdir -p "$W"
 echo $! > "$W/pid"
 ```
 
-- `< /dev/null` を必ず付ける。開いたままだと入力待ちで止まる。stderr の 1 行目の `Reading additional input from stdin...` は正常
+- `< /dev/null` を必ず付ける。標準入力を開いたままだと入力待ちで止まる。stderr の 1 行目の `Reading additional input from stdin...` は正常である
 - `events.jsonl` に `Selected model is at capacity` が出て即終了したら、サーバー側の混雑である。1〜2 分おいて 1 回だけ再試行し、それでも駄目なら Haiku に切り替える
-- 複数を同時に起動するときは、上を `W` ごとに繰り返す。終わりは `kill -0 "$(cat $W/pid)"` で確かめる(別の呼び出しから `wait` は効かない)
+- 複数の検索役を同時に起動するときは、上のコマンドを `W` ごとに繰り返す。終了したかどうかは `kill -0 "$(cat $W/pid)"` で確かめる(別の呼び出しから `wait` は効かない)
 - 検索と閲覧の回数: `grep -oE '"type":"(web_search|open_page)"' "$W/events.jsonl" | sort | uniq -c`
 
-### Haiku
+### Haiku の起動
 
 Agent ツールを `model: "haiku"`、`subagent_type: "general-purpose"`、`run_in_background: true` で呼び、`prompt.md` の中身をそのまま渡す。作業ディレクトリは指示の中に `$W` の絶対パスで書く。完了通知を待ってから回収する。
 
-### 止めるとき
+### 停止手順
 
-`kill "$(cat "$W/pid")"`。`pkill -f codex` は、他のセッションを巻き込むので使わない。
+`kill "$(cat "$W/pid")"` で止める。`pkill -f codex` は他のセッションを巻き込むので使わない。
 
 ## 3. 指示の雛形
 
@@ -59,7 +59,7 @@ Agent ツールを `model: "haiku"`、`subagent_type: "general-purpose"`、`run_
 ## 全体の問い
 {ユーザーの問い。1〜2 文}
 
-## あなたの担当(掘り筋 {id})
+## あなたの担当(探索ルート {id})
 - 問いの型: {値を集める か 手法を探す}
 - 仮説: {答えやヒントがどこに埋まっているはずか}
 - 入口: {場、一覧ページの URL}
@@ -77,7 +77,7 @@ Agent ツールを `model: "haiku"`、`subagent_type: "general-purpose"`、`run_
 Web 検索ツールで検索し、ページを開いて読む。
 1. 検索語は候補をそのまま使い切るだけでなく、出てきたページの用語で言い換えて検索し直す
 2. 検索結果の一覧で止まらず、ページを開いて本文を読む
-3. 本文の中のリンク、参照文献、表、脚注、付録、変更履歴、issue や PR の議論を 2 段まで辿る。
+3. 本文の中のリンク、参照文献、表、脚注、付録、変更履歴、issue や PR の議論を 2 階層まで辿る。
    答えに近い情報は、ページの本筋より、こうした周辺に埋まっていることが多い
 4. 二次資料(まとめ、スレッド、ブログ)で見つけた値は、一次資料(論文、公式の報告書や仕様書、統計の原表、
    公式リポジトリ)まで遡って確かめ、遡った先の URL を origin に書く。遡れなければ二次資料として記録し、
