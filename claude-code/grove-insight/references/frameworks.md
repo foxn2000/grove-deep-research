@@ -55,7 +55,7 @@ brief.md には次の形で書く。
 
 ## 3. 理論の地図の作成
 
-準備の工程で 1 回だけ作る。担当は最新の Claude Fable(Agent ツール、`model: "fable"`、バックグラウンド実行)である。所要時間は 3〜5 分、API 換算で 約 $0.8(推定)である。`role_backend` が `"codex"` なら `scripts/codex_role.py --as fable`(GPT シリーズの最新の Astra)で回す(codex_roles.md)。
+準備の工程で 1 回だけ作る。担当は Fable の役である(起動の仕方は SKILL.md の「役の起動」)。所要時間は 3〜5 分、API 換算で 約 $0.8(推定)である。`role_backend` が `claude` 以外なら `scripts/role.py --as fable` で回す(roles.md)。
 
 入力は brief.md と依頼の原文だけにする。台帳がまだ空のうちに作るので、地図に書いた予測はすべての事実より先に登録された予測になる(6 節)。分野をまたいで理論を思い出し、この対象で観測できる予測の形にする仕事は、最も能力の高いモデルに向く。最初の地図の質が T ノード、統合役の束ね方、論の設計の材料を決める。
 

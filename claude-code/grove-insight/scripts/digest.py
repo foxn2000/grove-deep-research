@@ -11,6 +11,11 @@ usage: digest.py <dir> <label> [--all]
 """
 import json, os, sys
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import backends
+
 
 def load_jsonl(p):
     out = []
@@ -28,16 +33,17 @@ def load_jsonl(p):
 
 
 def main():
+    backends.utf8_stdio()
     if "-h" in sys.argv or "--help" in sys.argv:
         print(__doc__); sys.exit(0)
     if len(sys.argv) < 3:
         print(__doc__); sys.exit(2)
     d, label = os.path.expanduser(sys.argv[1]), sys.argv[2]
     all_ = "--all" in sys.argv
-    tree = json.load(open(os.path.join(d, "tree.json")))
+    tree = json.load(open(os.path.join(d, "tree.json"), encoding="utf-8"))
     nodes = tree["nodes"] if isinstance(tree.get("nodes"), dict) else {n["id"]: n for n in tree["nodes"]}
     st_p = os.path.join(d, "synthesis", "digest_state.json")
-    state = json.load(open(st_p)) if os.path.exists(st_p) else {}
+    state = json.load(open(st_p, encoding="utf-8")) if os.path.exists(st_p) else {}
     seen = set(state.get("seen", []))
     labels = state.get("labels", {})
     if label in labels:
@@ -115,7 +121,7 @@ def main():
     open(os.path.join(od, "input.md"), "w", encoding="utf-8").write("\n".join(out) + "\n")
     os.makedirs(os.path.dirname(st_p), exist_ok=True)
     labels[label] = sorted(ids)
-    json.dump({"seen": sorted(seen | ids), "labels": labels}, open(st_p, "w"), ensure_ascii=False)
+    json.dump({"seen": sorted(seen | ids), "labels": labels}, open(st_p, "w", encoding="utf-8"), ensure_ascii=False)
     print(f"{od}/input.md: nodes {len(done)}, facts {len(facts)}, frames {len(frames)}, verdicts {len(verdicts)}")
 
 

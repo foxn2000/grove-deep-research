@@ -2,7 +2,7 @@
 
 ## 1. 検索役の選び方
 
-既定は Codex の GPT シリーズの最新の Luna である。使えないときは最新の Claude Haiku にする。ユーザーが指定したらそれに従う。
+既定は Codex の GPT シリーズの最新の Luna である。使えないときは Claude Code の最新の Haiku(`claude -p --model haiku`)にする。Antigravity CLI(`agy`)はユーザーの指示があるときだけ検索役に使い、既定の切り替え先にしない。通常の使い方(Google アカウントのサインイン)では、`agy` は付属の `search_web` で検索できる。OpenRouter などのゲートウェイ経由で使うときだけ `search_web` が動かず(2026-12-04、agy 1.5.24 で実測)、検索役には使えない。
 
 Luna の slug はバージョンごとに変わる。`~/.codex/models_cache.json` のうち一覧に出ている(`visibility` が `hide` でない)`gpt-<版>-luna` からバージョンが最大のものを選び、`$LUNA` に入れて渡す。起動と同じ exec の呼び出しの中で先に実行しておく。
 
@@ -12,12 +12,15 @@ codex login status < /dev/null 2>&1 | grep -q 'Logged in' \
   && [ -n "$LUNA" ] && echo "codex $LUNA"
 # 通らなければ Haiku(claude -p --model haiku)
 command -v claude >/dev/null && claude auth status < /dev/null
+# agy を使う場合の確認
+command -v agy >/dev/null && agy --version
 ```
 
 | 検索役 | Web 検索と本文取得 | 費用 |
 |---|---|---|
 | Codex + Luna(`$LUNA`) | 付属の web_search(`-c tools.web_search=true`)。検索、ページを開く操作、ページ内の検索ができる | ChatGPT サブスク枠 |
 | Haiku | `claude -p` の WebSearch / WebFetch | Claude の利用枠。費用は `out.json` の `.total_cost_usd` で検索役ごとに分かる |
+| agy | 付属の `search_web`(通常のサインイン)と `curl`(`read_url_content` はモデルに渡らない。ゲートウェイ経由では `search_web` が動かない) | Antigravity の利用枠 |
 
 ## 2. 起動手順
 
@@ -66,9 +69,25 @@ echo $! > "$W/pid"
 - 結果は `out.json` の `.result`、費用は `.total_cost_usd`、拒否されたツール呼び出しは `.permission_denials` である。`.is_error` が true なら認証切れか利用上限である。ログインはユーザー自身の端末で行う
 - 親の Codex の exec ツールから起動するときは、4 節の `--add-dir` が要る。これが無いと `claude` が `~/.claude` に書けずに落ちる
 
+### agy の起動
+
+起動の形、ファイル書き込み、`curl` 許可とシェル拒否の挙動は 2026-12-04 に agy 1.5.24 で実測した。
+
+```bash
+mkdir -p "$W"
+(cd "$W" && exec timeout 1800 agy -p "$(cat "$W/prompt.md")" --model <model> --output-format json --mode accept-edits --settings '{"permissions":{"allow":["command(curl)"]}}' --print-timeout 25m --log-file "$W/agy.log" < /dev/null > "$W/result.json" 2> "$W/stderr.log") &
+echo $! > "$W/pid"
+```
+
+- 結果は `$W/result.json` の `.response` に入る。`.status` が `SUCCESS` でなければ失敗である
+- `--mode accept-edits` で `$W` へのファイル書き込みが通る(2026-12-04、agy 1.5.24 で実測)。CLI のモデルには `read_url_content` が渡らないので、`--settings '{"permissions":{"allow":["command(curl)"]}}'` で `curl` だけ許可してページを取得させる。許可していないシェルコマンドはヘッドレスでは拒否され、exit 0(`status` は `SUCCESS`)のまま `result.json` の `.denied_actions` に出る(同実測)
+- 通常の使い方(Google アカウントのサインイン)では、`agy` は付属の `search_web` で検索できる。OpenRouter などのゲートウェイ経由で使うときだけ `search_web` が動かず(2026-12-04、agy 1.5.24 で実測)、検索役には使えない
+- 親の Codex の exec ツールから起動するときは、4 節の `--add-dir ~/.gemini` が要る(未検証)
+- Luna の検索役で書いている「ファイルを書かせない」形は、agy には当てはめない(agy は codex の入れ子の sandbox を張らない)。ただし、ファイルの書き込みが拒否された場合は同じ形(最終メッセージに `=== findings` と `=== leads` の表を出させて親が分割する)に切り替える
+
 ### 完了待ちの手順
 
-exec ツールの 1 回の呼び出しで待てるのは最長 30 分である。そして **exec の呼び出しが終わると、その中でバックグラウンド起動した検索役も止まる**。そこで 1 周分の起動と待機を 1 回の exec 呼び出しにまとめ、検索役には `timeout 1500` を付けて 25 分以内に収める。上の 2 つの起動の型には `timeout 1500` を入れてある。同じ呼び出しの末尾に次の待機を続ける。
+exec ツールの 1 回の呼び出しで待てるのは最長 30 分である。そして **exec の呼び出しが終わると、その中でバックグラウンド起動した検索役も止まる**。そこで 1 周分の起動と待機を 1 回の exec 呼び出しにまとめ、検索役は 25 分以内に収める(Codex Luna と Haiku は `timeout 1500`、agy は `--print-timeout 25m` と `timeout 1800`)。同じ呼び出しの末尾に次の待機を続ける。
 
 ```bash
 # 起動(W ごとに上の型を繰り返す)に続けて、同じ呼び出しの中で待つ
@@ -162,8 +181,8 @@ leads.jsonl(まだ掘っていない手がかり):
 
 ## 4. 親 Codex の sandbox 設定
 
-- 検索役の codex は API への通信と `~/.codex` への書き込みを、claude は `~/.claude` への書き込みと外部通信を要する。親の Codex の設定が `sandbox_mode = "workspace-write"` で `[sandbox_workspace_write] network_access = true` なら、通信は通るが、作業ディレクトリ外への書き込みはできない
-- 作業場所 `~/research/grove-search/<slug>` も作業ディレクトリ外である。本体を `codex -C ~/research/grove-search` で起動するか、`--add-dir ~/research --add-dir ~/.codex --add-dir ~/.claude` を付けて起動する。`~/.codex` と `~/.claude` は、`-C` で起動したときも要る(無いと子の codex が `Operation not permitted` で即終了する)。どちらもできないときは、今の作業ディレクトリの下の `grove-search/<slug>` を作業場所にし、成果物の冒頭にその場所を書く
+- 検索役の codex は API への通信と `~/.codex` への書き込みを、claude は `~/.claude` への書き込みと外部通信を、agy は `~/.gemini` への書き込みと外部通信を要する(agy は未検証)。親の Codex の設定が `sandbox_mode = "workspace-write"` で `[sandbox_workspace_write] network_access = true` なら、通信は通るが、作業ディレクトリ外への書き込みはできない
+- 作業場所 `~/research/grove-search/<slug>` も作業ディレクトリ外である。本体を `codex -C ~/research/grove-search` で起動するか、`--add-dir ~/research --add-dir ~/.codex --add-dir ~/.claude` を付けて起動する。`~/.codex` と `~/.claude` は、`-C` で起動したときも要る(無いと子の codex が `Operation not permitted` で即終了する)。agy を親の sandbox の中から起動するには `--add-dir ~/.gemini` が要る(未検証)。どちらもできないときは、今の作業ディレクトリの下の `grove-search/<slug>` を作業場所にし、成果物の冒頭にその場所を書く
 - 検索役が起動直後に権限エラーや `Operation not permitted` で落ちたら、sandbox が原因である。`approval_policy = "never"` では昇格できないので、ユーザーに承認つきで本体を起動し直してもらうか、ユーザー自身の端末で起動してもらう。設定ファイルの変更はユーザーに確認してから行う
 - 子の codex を `-s danger-full-access` にして入れ子の sandbox を外す形は使わない。子エージェントの権限を広げる操作になる。2 節の「ファイルを書かせない」形で足りる
 - 検索役の codex にさらに `codex exec` や `spawn_agent` を起動させない(3 節の禁止事項)

@@ -22,6 +22,11 @@ import re
 import sys
 from collections import Counter
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import backends
+
 ID_RE = {k: re.compile(r"\b%s\d+\b" % k) for k in ("C", "F", "S")}
 
 
@@ -218,6 +223,7 @@ def write_md(d, name, lines):
 
 
 def main():
+    backends.utf8_stdio()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("dir")
     ap.add_argument("--old")

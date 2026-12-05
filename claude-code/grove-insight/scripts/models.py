@@ -41,6 +41,11 @@ def resolve(name: str) -> str:
 
 
 if __name__ == "__main__":
+    _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+    if _SCRIPT_DIR not in sys.path:
+        sys.path.insert(0, _SCRIPT_DIR)
+    import backends
+    backends.utf8_stdio()
     args = sys.argv[1:]
     if args[:1] in (["-h"], ["--help"]):
         print(__doc__)

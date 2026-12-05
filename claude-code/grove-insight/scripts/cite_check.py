@@ -32,6 +32,11 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import backends
+
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 TIMEOUT = 20
@@ -173,7 +178,7 @@ def pdf_text(data):
     try:
         if _pdf_swift_path is None:
             fd, _pdf_swift_path = tempfile.mkstemp(suffix=".swift", prefix="cite_pdf_")
-            with os.fdopen(fd, "w") as f:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(SWIFT_PDF_TEXT)
         fd, pdf_path = tempfile.mkstemp(suffix=".pdf", prefix="cite_")
         with os.fdopen(fd, "wb") as f:
@@ -261,6 +266,7 @@ def fetch(url):
 
 
 def main():
+    backends.utf8_stdio()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("dir")
     ap.add_argument("spine")
@@ -339,7 +345,7 @@ def main():
     tmp = os.path.join(out_dir, "cite_check.json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, os.path.join(out_dir, "cite_check.json"))
+    backends.replace_retry(tmp, os.path.join(out_dir, "cite_check.json"))
 
     def cell(s):
         return str(s if s is not None else "").replace("|", "\\|").replace("\n", " ")

@@ -34,7 +34,10 @@ BOUNDARY_NOTE = re.compile(r"^##\s*注")
 BOUNDARY_ANY = re.compile(r"^##\s*(注|付録)")
 
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import backends
 try:  # 本文の検査と同じ定義を使う(prose_check.py の ID_RE、PID_RE、XD_RE、ALLOW_RE、MECH_RE)
     from prose_check import ID_RE, PID_RE, XD_RE, ALLOW_RE, MECH_RE
 except ImportError:  # pragma: no cover
@@ -273,7 +276,7 @@ def cmd_build(d, rp):
     tmp = rp + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
-    os.replace(tmp, rp)
+    backends.replace_retry(tmp, rp)
     nf = sum(len(ids(n, "facts")) for n in notes)
     unk = sorted({f for n in notes for f in ids(n, "facts") if f not in L.facts})
     print(f"{rp}: 注 {len(notes)} 件、対応表の事実 {nf} 行を書いた" + (f"。台帳に無い F id: {', '.join(unk)}" if unk else "")
@@ -383,6 +386,7 @@ def cmd_check(d, rp):
 
 
 def main():
+    backends.utf8_stdio()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("dir")
     ap.add_argument("cmd", choices=("build", "check"))

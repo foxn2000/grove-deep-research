@@ -28,6 +28,11 @@ import subprocess
 import sys
 from collections import Counter, OrderedDict
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import backends
+
 ID_RE = re.compile(r"(?<![A-Za-z0-9])([FSICRNKMP])\d{1,5}(?![0-9])")
 PID_RE = re.compile(r"(?<![A-Za-z0-9])M\d+\.p\d+(?![0-9])")
 XD_RE = re.compile(r"\[(X|D):")
@@ -188,7 +193,7 @@ def run_yomiyasu(d, lines, nbody):
         f.write("\n".join(lines[:nbody]) + "\n")
     try:
         r = subprocess.run([sys.executable, lint, "--doc-type", "paper", "--json", tmp], capture_output=True, text=True,
-                           stdin=subprocess.DEVNULL, timeout=300)
+                           encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
         js = json.loads(r.stdout)
     except Exception as e:
         return None, f"yomiyasu_lint.py の実行に失敗: {e}"
@@ -205,6 +210,7 @@ def run_yomiyasu(d, lines, nbody):
 
 
 def main():
+    backends.utf8_stdio()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("dir")
     ap.add_argument("--file", default="report.md")

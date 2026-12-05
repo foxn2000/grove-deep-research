@@ -27,6 +27,11 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import backends
+
 K = 32
 INIT = 1200
 TOP = 4
@@ -70,7 +75,7 @@ def atomic_write_json(path, obj):
             json.dump(obj, f, ensure_ascii=False, indent=1)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        backends.replace_retry(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -218,22 +223,10 @@ def parse_verdict(text):
 
 
 def kill_own(proc):
-    """自分で起動した子(start_new_session でできたプロセスグループ)だけを止める。"""
+    """自分で起動した子(プロセスグループ)だけを止める。"""
     if proc.poll() is not None:
         return
-    for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
-        try:
-            os.killpg(proc.pid, sig)
-        except (ProcessLookupError, PermissionError):
-            try:
-                proc.send_signal(sig)
-            except ProcessLookupError:
-                return
-        try:
-            proc.wait(timeout=wait)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+    backends.kill_tree(proc.pid, popen=proc, term_wait=10.0, kill_wait=5.0)
 
 
 def run_judge(job, model, timeout_min):
@@ -253,9 +246,9 @@ def run_judge(job, model, timeout_min):
                 os.unlink(p)
         t0 = time.time()
         with open(events, "wb") as ev, open(errlog, "wb") as er:
-            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=ev, stderr=er,
-                                    start_new_session=True, cwd=w)
-        with open(os.path.join(w, "pid"), "w") as f:
+            proc = subprocess.Popen(backends.resolve_exe(cmd), stdin=subprocess.DEVNULL, stdout=ev, stderr=er,
+                                    cwd=w, **backends.popen_kwargs())
+        with open(os.path.join(w, "pid"), "w", encoding="utf-8") as f:
             f.write(f"{proc.pid}\n")
         status = "done"
         while proc.poll() is None:
@@ -434,6 +427,7 @@ def cmd_table(a):
 
 
 def main():
+    backends.utf8_stdio()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("match")

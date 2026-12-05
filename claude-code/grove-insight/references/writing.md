@@ -2,11 +2,11 @@
 
 報告書は、調査を知らない読者が単体で読む文書である。台帳の番号(F、I、C、R、N)と仕組みの語(台帳、検索役、照合済み)は本文に出さず、出典は脚注 [n] で付ける。エージェントの動作は末尾の付録に置く。この文書は報告書の型(1 節)、番号と出典の扱い(2 節)、文章の規範(3 節)、図表(4 節)、執筆の工程と各役への指示(5 節)を定める。成果物の形式(HTML、PDF)は output.md にある。
 
-文章の規範の根拠は 3 つのスキルから取る。略号は次のとおりである。
+文章の規範の根拠は 3 つのスキルから取る(`{skills}` はスキルの置き場所で、SKILL.md の「ハーネスごとの操作」で決める)。略号は次のとおりである。
 
-- jtw: `~/.claude/skills/japanese-tech-writing-gen/references/writing-rules.md`
-- yom: `~/.claude/skills/yomiyasu/SKILL.md` と references/(doc-types/paper.md、slop-catalog.md)
-- crw: `~/.claude/skills/cognitive-rhythm-writing/SKILL.md`
+- jtw: `{skills}/japanese-tech-writing-gen/references/writing-rules.md`
+- yom: `{skills}/yomiyasu/SKILL.md` と references/(doc-types/paper.md、slop-catalog.md)
+- crw: `{skills}/cognitive-rhythm-writing/SKILL.md`
 
 報告書は jtw の「報告書系」である。crw からは節の入り方、進行予告の禁止、密度波形の 3 点だけを使い、演出は使わない。
 
@@ -240,13 +240,13 @@
 
 ## 5. 執筆の工程
 
-`role_backend` が `"codex"` なら、下の表の Fable、Opus、Sonnet の担当を codex_roles.md 2 節の表で読み替える(Haiku は読み替えない)。Codex の執筆役は report.md を自分で書ける。
+`role_backend` が `claude` 以外なら、下の表の Fable、Opus、Sonnet、Haiku の担当を roles.md 2 節の表で読み替える。`role.py` で起動した執筆役は report.md を自分で書ける。
 
 骨格 `synthesis/spine.md` と `synthesis/reframe.md` が決まった後、次の 7 工程で進める。改稿は節ごとの差分編集で行い、改稿のたびに 4.3 の機械検査を回す。
 
 | 工程 | 担当 | 入力 | 出力 | 検査 | 反復 |
 |---|---|---|---|---|---|
-| 4.0 構成案 | Fable(3b の論の設計役に SendMessage で続けて頼む。文脈が切れていれば新しい Fable) | spine.md、reframe.md、brief.md、docs/instructions.md、frameworks.json | `synthesis/outline.md` | 本体が承認。一文の答えが言えなければ戻す。`claims_diff.py` の (1) | 2 回まで |
+| 4.0 構成案 | Fable(3b の論の設計役と同じ文脈に続けて頼む。SKILL.md の「役の起動」。`role.py` では `--resume-from`。文脈が切れていれば新しい Fable) | spine.md、reframe.md、brief.md、docs/instructions.md、frameworks.json | `synthesis/outline.md` | 本体が承認。一文の答えが言えなければ戻す。`claims_diff.py` の (1) | 2 回まで |
 | 4.1 要約の執筆 | Opus(執筆役) | outline.md、事実の一覧(F id つき)、この文書 | report.md の要約(と footnotes.json の該当分) | 本体が読み、チャットの「要するに」と同じか確かめる。違えば本文の前に直す | 2 回まで |
 | 4.2 本文の執筆 | 同じ執筆役 | 4.1 の要約、outline.md、reframe.md、spine.md、事実と出典の一覧、frameworks.json、この文書 | `report.md`(本文、付録 A〜C、空の NOTES / FACTS ブロック)、`synthesis/footnotes.json`、`figs/plan.md` | 4.3 | なし |
 | 4.3 機械検査 | スクリプト | report.md、footnotes.json、outline.md | `synthesis/prose_check.md`、`synthesis/footnotes_check.md`、claims_diff の結果 | エラー 0 で次へ。警告は執筆役に渡す | 執筆役の修正 2 回まで |
@@ -381,7 +381,7 @@ report.md、synthesis/footnotes.json、figs/plan.md。最終メッセージは 5
 
 ### 5.3 4.3 機械検査
 
-次の 4 つを順に実行する。すべて `cd ~/.claude/skills/grove-insight` で動かし、結果は `<dir>/synthesis/` の Markdown に出る。終了コードは、エラーがあれば 1、警告だけなら 0 である。
+次の 4 つを順に実行する。すべて `cd {skill}` で動かし、結果は `<dir>/synthesis/` の Markdown に出る。終了コードは、エラーがあれば 1、警告だけなら 0 である。
 
 ```bash
 python3 scripts/footnotes.py "$DIR" build                 # NOTES と FACTS のブロックを書く
@@ -390,7 +390,7 @@ python3 scripts/prose_check.py "$DIR" --yomiyasu          # 2.1 節の禁止語�
 python3 scripts/claims_diff.py "$DIR"                     # (1) C/R が outline に (2) spine の F が注に (3) outline の全章の見出しが本文に
 ```
 
-- prose_check.py はエラー(番号、仕組みの語、`確度:` 段落)と警告(段落 400 字超、1 文 100 字超、段落頭の数値 3 個以上、図の重複、図の言及なし、NG 語)を分けて出す。`--yomiyasu` は `~/.claude/skills/yomiyasu/scripts/yomiyasu_lint.py --doc-type paper` を本文(注より前)にかけ、候補の件数を種類ごとに数えて添える。候補は手がかりで、合否ではない
+- prose_check.py はエラー(番号、仕組みの語、`確度:` 段落)と警告(段落 400 字超、1 文 100 字超、段落頭の数値 3 個以上、図の重複、図の言及なし、NG 語)を分けて出す。`--yomiyasu` は `{skills}/yomiyasu/scripts/yomiyasu_lint.py --doc-type paper` を本文(注より前)にかけ、候補の件数を種類ごとに数えて添える。候補は手がかりで、合否ではない
 - エラーが 1 つでもあれば執筆役に戻す。戻すときは prose_check.md と footnotes_check.md をそのまま渡し、「該当の節だけを差分で直す」と指示する。警告は読者役の指摘と一緒に渡す
 - 一般の語が番号の正規表現に当たるとき(P/E、H100、Q3 など)は、prose_check.py の許可リストに足す。本文を言い換えて逃げない
 
@@ -433,11 +433,11 @@ yomiyasu の SKILL.md が定める使い方に従う。文書の種類は paper�
 手順は次のとおりである。
 
 1. 推敲前の report.md を `synthesis/report_draft.md` に写す
-2. 推敲役(Sonnet、新しい文脈)に yomiyasu の SKILL.md と、下の指示を渡す。推敲役は Step 1〜2 のとおり、lint で候補を見てから書き直す(`python3 ~/.claude/skills/yomiyasu/scripts/yomiyasu_lint.py --doc-type paper synthesis/report_draft.md`)
+2. 推敲役(Sonnet、新しい文脈)に yomiyasu の SKILL.md と、下の指示を渡す。推敲役は Step 1〜2 のとおり、lint で候補を見てから書き直す(`python3 {skills}/yomiyasu/scripts/yomiyasu_lint.py --doc-type paper synthesis/report_draft.md`)
 3. 推敲役が Step 3 の検査を CLI で実行する
 
 ```bash
-python3 ~/.claude/skills/yomiyasu/scripts/yomiyasu_check.py run \
+python3 {skills}/yomiyasu/scripts/yomiyasu_check.py run \
   --source "$DIR/synthesis/report_draft.md" --final "$DIR/report.md" \
   --doc-type paper --stance 説明 --fail-on meaning-risk
 ```
@@ -449,13 +449,13 @@ python3 ~/.claude/skills/yomiyasu/scripts/yomiyasu_check.py run \
 推敲役への指示の雛形は次のとおりである。
 
 ````markdown
-あなたは文の推敲役である。~/.claude/skills/yomiyasu/SKILL.md の規範と手順(Step 1〜5)に従う。書き込みは {dir}/report.md だけにする。サブエージェントは起動しない。
+あなたは文の推敲役である。{skills}/yomiyasu/SKILL.md の規範と手順(Step 1〜5)に従う。書き込みは {dir}/report.md だけにする。サブエージェントは起動しない。
 
 - 文書の種類: paper(研究レポート)。立場: 説明。読者: informed
 - 対象は {dir}/report.md の冒頭から「## 注」の前まで。「## 注」以降と、<!-- BEGIN:... --> のブロックは一字も変えない
 - 動かさないもの: 数値と単位、脚注の印 [n] とその位置、「著者名(年)」の引用、言い切りの強さ、見出しの文言と番号、図表の番号とキャプション、太字の定義語
 - 原文は {dir}/synthesis/report_draft.md にある。検査は次の CLI で行い、終了コード 1 なら該当の文を原文に戻して 1 回だけやり直す:
-  python3 ~/.claude/skills/yomiyasu/scripts/yomiyasu_check.py run --source {dir}/synthesis/report_draft.md --final {dir}/report.md --doc-type paper --stance 説明 --fail-on meaning-risk
+  python3 {skills}/yomiyasu/scripts/yomiyasu_check.py run --source {dir}/synthesis/report_draft.md --final {dir}/report.md --doc-type paper --stance 説明 --fail-on meaning-risk
 - 提出の直前に verify --final {dir}/report.md を実行する
 
 返却: 最終メッセージは 5 行以内(変えた箇所の種類と件数、run と verify の 1 行目、戻した文があればその数)。

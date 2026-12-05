@@ -9,14 +9,15 @@
   grove.py status <dir>
   grove.py tree <dir> [--depth N]
   grove.py export <dir>
-  grove.py ingest <dir> <id> [--no-judge]     worker=claude のとき外部で回したノードを取り込む
-  grove.py pick <dir> --n N                   worker=claude のとき次に回すノードを N 本選んで prompt.md を書く
+  grove.py ingest <dir> <id> [--no-judge]     worker=external(または claude)のとき外部で回したノードを取り込む
+  grove.py pick <dir> --n N                   worker=external(または claude)のとき次に回すノードを N 本選んで prompt.md を書く
   grove.py add-root <dir> <json>              steer.jsonl に parent=ROOT の add を追記する補助
   grove.py mark <dir> <F id> <confirmed|contradicted|unverifiable> [--note "..."]
   grove.py add-fact <dir> <json>              本体が検算・訂正した値を事実として台帳に足す(1 件または配列。node=MAIN, depth=0)
 
   run の --dry と環境変数 GROVE_FAKE=1 は同じ。検索役と判定役を偽物にする(課金なし)
 """
+import errno
 import json
 import math
 import os
@@ -31,7 +32,16 @@ try:
     import fcntl
 except ImportError:  # pragma: no cover
     fcntl = None
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover
+    msvcrt = None
 from datetime import datetime, timedelta, timezone
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import backends
 
 JST = timezone(timedelta(hours=9))
 KAPPA = 4.0
@@ -51,10 +61,13 @@ DEFAULTS = {
     "max_children": 4,
     "wall_minutes": 120,
     "checkpoint_every": 12,
-    "model": "luna",
+    "model": "",
     "effort": "high",
+    "judge_worker": "",
+    "judge_model": "",
     "judge_effort": "high",
     "worker": "codex",
+    "experiment_worker": "codex",
     "node_timeout_min": 30,
     "search_cap": 20,
     "page_cap": 35,
@@ -68,6 +81,11 @@ DEFAULTS = {
     "keep_rollout": True,
     "experiment_model": "",
     "experiment_effort": "",
+    "role_backend": "claude",
+    "roles": {},
+    "codex_models": {"fable": "astra", "opus": "sol", "sonnet": "terra", "haiku": "luna"},
+    "codex_effort": "high",
+    "agy_models": {},
 }
 
 KIND_NAME = {"Q": "問い", "H": "仮説の検証", "C": "食い違いの解消", "W": "広げる", "F": "鮮度", "V": "照合",
@@ -100,6 +118,8 @@ def iso_now():
 
 def parse_iso(s):
     try:
+        if isinstance(s, str) and s.endswith("Z"):
+            s = s[:-1] + "+00:00"
         return datetime.fromisoformat(s).timestamp()
     except Exception:
         return None
@@ -125,14 +145,14 @@ def atomic_write_json(path, obj):
         json.dump(obj, f, ensure_ascii=False, indent=1)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, path)
+    backends.replace_retry(tmp, path)
 
 
 def atomic_write_text(path, text):
     tmp = f"{path}.tmp.{os.getpid()}"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
-    os.replace(tmp, path)
+    backends.replace_retry(tmp, path)
 
 
 def append_line(path, line):
@@ -149,36 +169,47 @@ class FileLock:
 
     def __enter__(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        self.f = open(self.path, "a")
-        if fcntl:
-            fcntl.flock(self.f.fileno(), fcntl.LOCK_EX)
+        self.f = open(self.path, "a", encoding="utf-8")
+        try:
+            if fcntl:
+                fcntl.flock(self.f.fileno(), fcntl.LOCK_EX)
+            elif msvcrt:
+                while True:
+                    try:
+                        self.f.seek(0)
+                        msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError as e:
+                        if e.errno in (errno.EACCES, errno.EDEADLK, 36):
+                            time.sleep(0.05)
+                            continue
+                        raise
+        except BaseException:
+            self.f.close()
+            self.f = None
+            raise
         return self
 
     def __exit__(self, *a):
-        if fcntl:
-            fcntl.flock(self.f.fileno(), fcntl.LOCK_UN)
-        self.f.close()
+        if self.f is None:
+            return
+        try:
+            if fcntl:
+                fcntl.flock(self.f.fileno(), fcntl.LOCK_UN)
+            elif msvcrt:
+                try:
+                    self.f.seek(0)
+                    msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+        finally:
+            self.f.close()
+            self.f = None
 
 
 def sum_usage(path):
-    """codex --json の events.jsonl から turn.completed の usage を合計する。"""
-    keys = ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")
-    out = dict.fromkeys(keys, 0)
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if "turn.completed" not in line:
-                    continue
-                o = parse_json_loose(line)
-                u = (o or {}).get("usage") or {}
-                for k in keys:
-                    try:
-                        out[k] += int(u.get(k) or 0)
-                    except Exception:
-                        pass
-    except Exception:
-        pass
-    return out
+    """events.jsonl から使用量を合計する(backends.read_usage に委譲)。"""
+    return backends.read_usage(path)
 
 
 def fsize(path):
@@ -300,29 +331,32 @@ def norm_claim(c):
 
 
 def pid_alive(pid):
-    if not pid:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    try:
-        r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        if r.stdout.strip().startswith("Z"):
-            return False
-    except Exception:
-        pass
-    return True
+    return backends.pid_alive(pid)
 
 
 def pid_cmdline(pid):
-    try:
-        r = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        return r.stdout.strip()
-    except Exception:
-        return ""
+    return backends.pid_cmdline(pid)
+
+
+def pid_start_time(pid):
+    return backends.pid_start_time(pid)
+
+
+def pid_matches(pid, started_iso, proc_words=None):
+    if not pid or not pid_alive(pid):
+        return False
+    words = backends.PROC_WORDS if proc_words is None else proc_words
+    if words:
+        cmd = pid_cmdline(pid).lower()
+        if not any(w.lower() in cmd for w in words):
+            return False
+    rec = parse_iso(started_iso) if started_iso else None
+    if rec is None:
+        return False
+    pstart = pid_start_time(pid)
+    if pstart is None:
+        return False
+    return abs(pstart - rec) <= 15.0
 
 
 # ---------------------------------------------------------------- process wrapper
@@ -349,22 +383,10 @@ class Proc:
         if not self.alive():
             return
         if self.popen is None and verify_cmd:
-            cmd = pid_cmdline(self.pid)
-            if "codex" not in cmd and "grove.py" not in cmd:
+            cmd = pid_cmdline(self.pid).lower()
+            if not any(w.lower() in cmd for w in backends.PROC_WORDS):
                 return  # pid が別のプロセスに再利用されている。触らない
-        for sig, wait in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 2.0)):
-            try:
-                os.killpg(self.pid, sig)  # start_new_session で起動したので pgid == pid
-            except (ProcessLookupError, PermissionError):
-                try:
-                    os.kill(self.pid, sig)
-                except Exception:
-                    pass
-            t0 = time.time()
-            while time.time() - t0 < wait:
-                if not self.alive():
-                    return
-                time.sleep(0.2)
+        backends.kill_tree(self.pid, popen=self.popen)
 
 
 # ---------------------------------------------------------------- grove
@@ -1036,29 +1058,59 @@ Web 検索はしない。作業ディレクトリ {self.ndir(nid, 'judge')} に 
         ev = open(os.path.join(workdir, "events.jsonl"), "wb")
         er = open(os.path.join(workdir, "stderr.log"), "wb")
         try:
-            po = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=ev, stderr=er, cwd=workdir,
-                                  start_new_session=True)
+            po = subprocess.Popen(backends.resolve_exe(argv), stdin=subprocess.DEVNULL, stdout=ev, stderr=er,
+                                  cwd=workdir, **backends.popen_kwargs())
         finally:
             ev.close()
             er.close()
         write_text(os.path.join(workdir, "pid"), str(po.pid))
         return po
 
+    def search_spec(self, nid=None):
+        is_x = nid is not None and self.nodes[nid]["kind"] == "X"
+        if is_x:
+            harness = self.S("experiment_worker") or "codex"
+            # 検索役と別のハーネスなら、検索役のモデル名を流用しない(haiku を codex に渡さない)
+            same = harness == (self.S("worker") or "codex")
+            raw_model = self.S("experiment_model") or (self.S("model") if same else "")
+            effort = self.S("experiment_effort") or self.S("effort")
+        else:
+            harness = self.S("worker") or "codex"
+            raw_model = self.S("model")
+            effort = self.S("effort")
+        model = backends.resolve_model(harness, raw_model or backends.default_model(harness))
+        return harness, model, effort
+
+    def judge_spec(self):
+        harness = self.S("judge_worker") or self.S("worker") or "codex"
+        same = harness == (self.S("worker") or "codex")
+        raw_model = self.S("judge_model") or (self.S("model") if same else "")
+        effort = self.S("judge_effort")
+        model = backends.resolve_model(harness, raw_model or backends.default_model(harness))
+        return harness, model, effort
+
     def search_argv(self, nid, prompt):
         W = self.ndir(nid)
         if self.dry:
             return ([sys.executable, os.path.abspath(__file__), "_fake_search", W, self.nodes[nid]["kind"]]
                     + (["pred"] if self.is_pred(nid) else []))
-        model, effort = self.S("model"), self.S("effort")
-        if self.nodes[nid]["kind"] == "X":
-            model = self.S("experiment_model") or model
-            effort = self.S("experiment_effort") or effort
-        model = resolve_model(model)
-        argv = ["codex", "exec", "-m", model, "-c", f"model_reasoning_effort={effort}",
-                "-C", W, "--skip-git-repo-check", "-s", "workspace-write", "-c", "tools.web_search=true"]
-        if self.nodes[nid]["kind"] == "X" and self.S("experiment_network"):
-            argv += ["-c", "sandbox_workspace_write.network_access=true"]
-        return argv + self.traj_args() + ["-o", os.path.join(W, "final.txt"), "--json", prompt]
+        harness, model, effort = self.search_spec(nid)
+        is_x = self.nodes[nid]["kind"] == "X"
+        timeout_min = self.S("experiment_timeout_min") if is_x else self.S("node_timeout_min")
+        return backends.worker_argv(
+            harness,
+            model=model,
+            effort=effort,
+            workdir=W,
+            prompt=prompt,
+            web=True,
+            write=True,
+            network=bool(is_x and self.S("experiment_network")),
+            final_path=os.path.join(W, "final.txt"),
+            keep_record=bool(self.S("keep_rollout")),
+            reasoning_summary=self.S("reasoning_summary") or "",
+            timeout_min=timeout_min,
+        )
 
     def traj_args(self):
         """トラジェクトリーを残す引数。--ephemeral を付けると rollout が残らない。"""
@@ -1083,12 +1135,27 @@ Web 検索はしない。作業ディレクトリ {self.ndir(nid, 'judge')} に 
         J = self.ndir(nid, "judge")
         if self.dry:
             return [sys.executable, os.path.abspath(__file__), "_fake_judge", J]
-        return ["codex", "exec", "-m", resolve_model(self.S("model")), "-c", f"model_reasoning_effort={self.S('judge_effort')}",
-                "-C", J, "--skip-git-repo-check", "-s", "workspace-write"] + self.traj_args() + [
-                "-o", os.path.join(J, "final.txt"), "--json", prompt]
+        harness, model, effort = self.judge_spec()
+        return backends.worker_argv(
+            harness,
+            model=model,
+            effort=effort,
+            workdir=J,
+            prompt=prompt,
+            web=False,
+            write=True,
+            network=False,
+            final_path=os.path.join(J, "final.txt"),
+            keep_record=bool(self.S("keep_rollout")),
+            reasoning_summary=self.S("reasoning_summary") or "",
+            timeout_min=self.S("node_timeout_min"),
+        )
 
     def launch_search(self, nid, retry=False):
         node = self.nodes[nid]
+        if not self.dry and node["kind"] == "X" and (self.S("experiment_worker") or "codex") != "codex":
+            self.finalize_failed(nid, "X は codex の sandbox でしか回さない(experiment_worker)")
+            return
         W = self.ndir(nid)
         os.makedirs(W, exist_ok=True)
         if not retry:
@@ -1105,7 +1172,11 @@ Web 検索はしない。作業ディレクトリ {self.ndir(nid, 'judge')} に 
         node["status"] = "running"
         node["phase"] = "search"
         try:
-            po = self.spawn(W, self.search_argv(nid, prompt))
+            argv = self.search_argv(nid, prompt)
+            if not self.dry:
+                harness, model, effort = self.search_spec(nid)
+                backends.write_backend_file(W, harness, model, effort)
+            po = self.spawn(W, argv)
         except Exception as e:
             self.log(f"{nid} 起動失敗: {e}")
             self.finalize_failed(nid, f"spawn: {e}")
@@ -1133,7 +1204,11 @@ Web 検索はしない。作業ディレクトリ {self.ndir(nid, 'judge')} に 
         node["phase"] = "judging"
         node["judge_started_at"] = iso_now()
         try:
-            po = self.spawn(J, self.judge_argv(nid, prompt))
+            argv = self.judge_argv(nid, prompt)
+            if not self.dry:
+                harness, model, effort = self.judge_spec()
+                backends.write_backend_file(J, harness, model, effort)
+            po = self.spawn(J, argv)
         except Exception as e:
             self.log(f"{nid} 判定役の起動失敗: {e}")
             self.finalize_judged(nid, None)
@@ -1461,7 +1536,7 @@ Web 検索はしない。作業ディレクトリ {self.ndir(nid, 'judge')} に 
                 t += f.read().decode("utf-8", "replace")
         except Exception:
             pass
-        return "at capacity" in t.lower()
+        return backends.capacity_hit(t)
 
     def check_proc(self, nid, role):
         """戻り値: None(継続中), 'ok', 'stalled', 'timeout', 'exit'"""
@@ -1481,6 +1556,22 @@ Web 検索はしない。作業ディレクトリ {self.ndir(nid, 'judge')} に 
             return None
         return "exit"
 
+    def finish_child(self, nid, role):
+        if self.dry:
+            return
+        if role == "search":
+            wd = self.ndir(nid)
+            node = self.nodes[nid]
+            h = backends.detect(wd) or (self.S("experiment_worker") if node["kind"] == "X" else self.S("worker"))
+        else:
+            wd = self.ndir(nid, "judge")
+            h = backends.detect(wd) or self.S("judge_worker") or self.S("worker")
+        try:
+            backends.finalize(h, wd, os.path.join(wd, "final.txt"))
+        except Exception as e:
+            self.log(f"{nid} final.txt の作成に失敗: {e}")
+        self.save_traj(wd)
+
     def poll_searchers(self):
         now = time.time()
         for nid, node in list(self.nodes.items()):
@@ -1495,7 +1586,7 @@ Web 検索はしない。作業ディレクトリ {self.ndir(nid, 'judge')} に 
             if st is None:
                 continue
             self.procs.pop((nid, "search"), None)
-            self.save_traj(self.ndir(nid))
+            self.finish_child(nid, "search")
             if st in ("stalled", "timeout"):
                 self.finalize_failed(nid, f"{st}(pid {node.get('pid')} を停止)")
                 continue
@@ -1524,7 +1615,7 @@ Web 検索はしない。作業ディレクトリ {self.ndir(nid, 'judge')} に 
             if st is None:
                 continue
             self.procs.pop((nid, "judge"), None)
-            self.save_traj(self.ndir(nid, "judge"))
+            self.finish_child(nid, "judge")
             j = self.read_judge(nid) if st == "exit" else None
             if j is not None:
                 self.finalize_judged(nid, j)
@@ -1733,22 +1824,27 @@ Web 検索はしない。作業ディレクトリ {self.ndir(nid, 'judge')} に 
             ph = node.get("phase")
             if ph in ("search", "search_retry"):
                 pid = node.get("pid")
-                if ph == "search" and pid and pid_alive(pid) and ("codex" in pid_cmdline(pid) or "grove.py" in pid_cmdline(pid)):
+                if ph == "search" and pid_matches(pid, node.get("started_at")):
                     self.procs[(nid, "search")] = Proc(pid=pid, started=parse_iso(node.get("started_at")) or time.time())
                     self.log(f"{nid} 前回の検索役 pid={pid} が生きている。監視を引き継ぐ")
-                elif self.has_output(nid):
-                    self.log(f"{nid} 前回の検索役は終了済み。返却を回収する")
-                    self.after_search(nid)
-                elif ph == "search_retry":
-                    pass
                 else:
-                    self.finalize_failed(nid, "前回の run の中断で返却が無い")
+                    if ph == "search":
+                        self.finish_child(nid, "search")
+                    if self.has_output(nid):
+                        self.log(f"{nid} 前回の検索役は終了済み。返却を回収する")
+                        self.after_search(nid)
+                    elif ph == "search_retry":
+                        pass
+                    else:
+                        self.finalize_failed(nid, "前回の run の中断で返却が無い")
             elif ph in ("judging", "judge_retry"):
                 pid = node.get("judge_pid")
-                if ph == "judging" and pid and pid_alive(pid) and ("codex" in pid_cmdline(pid) or "grove.py" in pid_cmdline(pid)):
+                if ph == "judging" and pid_matches(pid, node.get("judge_started_at")):
                     self.procs[(nid, "judge")] = Proc(pid=pid, started=parse_iso(node.get("judge_started_at")) or time.time())
                     self.log(f"{nid} 前回の判定役 pid={pid} を引き継ぐ")
                 else:
+                    if ph == "judging":
+                        self.finish_child(nid, "judge")
                     j = self.read_judge(nid)
                     if j is not None:
                         self.finalize_judged(nid, j)
@@ -1796,9 +1892,18 @@ Web 検索はしない。作業ディレクトリ {self.ndir(nid, 'judge')} に 
         if finished:
             lines.append(f"FINISHED {finished}")
             lines.append("")
+        w = self.S("worker") or "codex"
+        jw = self.S("judge_worker") or w
+        try:
+            sm = self.search_spec()[1] if w in backends.HARNESSES else ""
+            jm = self.judge_spec()[1] if jw in backends.HARNESSES else ""
+        except SystemExit:
+            sm = self.S("model") or backends.default_model(w)
+            jm = self.S("judge_model") or backends.default_model(jw)
         lines += [
             f"# status ({iso_now()})",
             "",
+            f"- 検索役: {w}({sm or '既定'})、判定役: {jw}({jm or '既定'})",
             f"- 消化 / 予算: {launched} / {runs}({100 * launched / max(1, runs):.0f}%)",
             f"- 走っている検索役: {self.n_running_search()} / {self.S('concurrency')}、判定中・判定待ち: "
             f"{sum(1 for n in self.nodes.values() if n.get('phase') in JUDGE_PHASES)}",
@@ -1831,7 +1936,8 @@ Web 検索はしない。作業ディレクトリ {self.ndir(nid, 'judge')} に 
     def token_totals(self):
         tot = {"search": None, "judge": None}
         for role in tot:
-            tot[role] = dict.fromkeys(("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens"), 0)
+            tot[role] = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0,
+                         "reasoning_output_tokens": 0, "cost_usd": 0.0}
         for nid in self.nodes:
             for role, path in (("search", self.ndir(nid, "events.jsonl")), ("judge", self.ndir(nid, "judge", "events.jsonl"))):
                 for k, v in sum_usage(path).items():
@@ -1911,11 +2017,17 @@ Web 検索はしない。作業ディレクトリ {self.ndir(nid, 'judge')} に 
     def run(self):
         lock = self.p("grove.pid")
         old = read_text(lock).strip()
-        if old.isdigit() and int(old) != os.getpid() and pid_alive(int(old)) and "grove.py" in pid_cmdline(int(old)):
-            raise SystemExit(f"別の grove.py run が動いている(pid {old})")
+        if old.isdigit() and int(old) != os.getpid() and pid_alive(int(old)):
+            cmd = pid_cmdline(int(old))
+            running = ("python" in cmd.lower()) if os.name == "nt" else ("grove.py" in cmd)
+            if running:
+                raise SystemExit(f"別の grove.py run が動いている(pid {old})")
         write_text(lock, str(os.getpid()))
-        if self.S("worker") != "codex" and not self.dry:
-            raise SystemExit("worker が codex ではない。pick / ingest で本体が回すこと")
+        worker = self.S("worker")
+        if worker in ("external", "claude") and not self.dry:
+            raise SystemExit("worker が external(本体のサブエージェント)なので、pick / ingest で本体が回すこと")
+        if worker not in backends.HARNESSES and not self.dry:
+            raise SystemExit(f"未知の worker: {worker}")
 
         def on_sig(signum, frame):
             self.stop_flag = signum
@@ -1926,9 +2038,16 @@ Web 検索はしない。作業ディレクトリ {self.ndir(nid, 'judge')} に 
         prev = self.tree.get("draining")
         self.tree["finished"] = None
         self.tree["draining"] = None
-        models_note = "" if self.dry else (f" model={resolve_model(self.S('model'))}"
-                                           + (f" experiment_model={resolve_model(self.S('experiment_model'))}"
-                                              if self.S("experiment_model") else ""))
+        if self.dry:
+            models_note = f" worker={worker}"
+        else:
+            s_h, s_m, _ = self.search_spec()
+            j_h, j_m, _ = self.judge_spec()
+            models_note = f" worker={s_h} model={s_m or '(既定)'} judge={j_h}:{j_m or '(既定)'}"
+            if self.S("experiment_model"):
+                e_h = self.S("experiment_worker") or "codex"
+                e_m = backends.resolve_model(e_h, self.S("experiment_model"))
+                models_note += f" experiment={e_h}:{e_m}"
         self.log(f"run 開始 pid={os.getpid()} dry={self.dry} runs={self.S('runs')} concurrency={self.S('concurrency')}"
                  f"{models_note}"
                  f"{f' (前回の draining={prev} を解除)' if prev else ''}")
@@ -2205,14 +2324,14 @@ def fake_search(W, kind, pred=False):
         print("fake failure", file=sys.stderr)
         sys.exit(2)
     if kind == "V":
-        with open(os.path.join(W, "verify.jsonl"), "w") as f:
+        with open(os.path.join(W, "verify.jsonl"), "w", encoding="utf-8") as f:
             ids = re.findall(r'"claim_id": "([^"]+)"', read_text(os.path.join(W, "prompt.md"))) or [f"c{i}" for i in range(3)]
             for cid in ids:
                 f.write(json.dumps({"claim_id": cid, "verdict": rnd.choice(["supported", "partial", "unsupported"]),
                                     "quote": "fake quote", "note": "fake"}) + "\n")
         print(json.dumps({"type": "turn.completed"}), flush=True)
         return
-    with open(os.path.join(W, "findings.jsonl"), "w") as f:
+    with open(os.path.join(W, "findings.jsonl"), "w", encoding="utf-8") as f:
         for i in range(rnd.randint(3, 8)):
             n = rnd.randint(1, 80)
             url = rnd.choice([f"https://arxiv.org/abs/2610.{n:05d}v{rnd.randint(1, 3)}",
@@ -2230,34 +2349,34 @@ def fake_search(W, kind, pred=False):
     if kind == "X":
         os.makedirs(os.path.join(W, "data"), exist_ok=True)
         os.makedirs(os.path.join(W, "scripts"), exist_ok=True)
-        with open(os.path.join(W, "data", "sample.csv"), "w") as f:
+        with open(os.path.join(W, "data", "sample.csv"), "w", encoding="utf-8") as f:
             f.write("a,b\n1,2\n3,4\n")
-        with open(os.path.join(W, "scripts", "count.py"), "w") as f:
-            f.write("print(sum(1 for _ in open('data/sample.csv')) - 1)\n")
-        with open(os.path.join(W, "findings.jsonl"), "a") as f:
+        with open(os.path.join(W, "scripts", "count.py"), "w", encoding="utf-8") as f:
+            f.write("print(sum(1 for _ in open('data/sample.csv', encoding='utf-8')) - 1)\n")
+        with open(os.path.join(W, "findings.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps({"claim": "fake experiment: sample.csv has 2 rows", "value": "2 rows",
                                 "url": "local:nodes/%s/data/sample.csv" % os.path.basename(W), "source_type": "実験",
                                 "published": "2026-11-05", "stance": "supports"}, ensure_ascii=False) + "\n")
-        with open(os.path.join(W, "experiment.md"), "w") as f:
+        with open(os.path.join(W, "experiment.md"), "w", encoding="utf-8") as f:
             f.write("## 目的\nfake\n## 仮説\nfake\n## 手順\nfake\n## 使ったデータと出所 URL\nfake\n## コードの場所\n"
                     "scripts/count.py\n## 結果の数値\n2 rows\n## 解釈\nfake\n## 限界\nfake\n")
         os.remove(os.path.join(W, "answer.md")) if os.path.exists(os.path.join(W, "answer.md")) else None
     if kind == "D":
-        with open(os.path.join(W, "debate.md"), "w") as f:
+        with open(os.path.join(W, "debate.md"), "w", encoding="utf-8") as f:
             f.write("## 各仮説の最強形\nfake\n## 相手への反論\nfake\n## 判定\nH1 は条件 A で成り立つ\n## 判別テスト\nfake\n")
     if kind == "T":
         # 理論の原典の引用(source_type 理論、stance frame)と、frames.jsonl
         prompt = read_text(os.path.join(W, "prompt.md"))
         cand = re.findall(r"^\s+- (M\d+) ", prompt, re.M) or ["M1"]
         turls = {mid: f"https://theory.example.org/{mid or 'new'}-{rnd.randint(1, 999)}" for mid in cand[:2] + [""]}
-        with open(os.path.join(W, "findings.jsonl"), "a") as f:
+        with open(os.path.join(W, "findings.jsonl"), "a", encoding="utf-8") as f:
             for i, mid in enumerate(cand[:2] + [""]):
                 f.write(json.dumps({"claim": f"fake theory core {mid or 'new'} {' '.join(rnd.sample(_VOCAB, 3))}",
                                     "url": turls[mid],
                                     "published": "1986-01-01", "source_type": "理論" if i < 2 else "実証",
                                     "primary": rnd.choice(["一次", "二次"]), "quote": "q",
                                     "stance": "frame" if i < 2 else "supports", "about": "fake"}, ensure_ascii=False) + "\n")
-        with open(os.path.join(W, "frames.jsonl"), "w") as f:
+        with open(os.path.join(W, "frames.jsonl"), "w", encoding="utf-8") as f:
             for mid in cand[:2] + [""]:
                 f.write(json.dumps({"id": mid, "name": f"fake theory {mid or 'new'}",
                                     "origin": [{"author": "Fake, A.", "year": 1986, "title": "Fake Origin"}],
@@ -2272,10 +2391,10 @@ def fake_search(W, kind, pred=False):
     if kind == "W":
         q = f"問い: 別の角度からの問い {' '.join(rnd.sample(_VOCAB, 3))}\n\n"
     pv = f"## 予測の判定\n判定: {rnd.choice(VERDICTS)}\nfake reason [1]\n" if pred else ""
-    with open(os.path.join(W, "answer.md") if kind not in ("X", "D") else os.devnull, "w") as f:
+    with open(os.path.join(W, "answer.md") if kind not in ("X", "D") else os.devnull, "w", encoding="utf-8") as f:
         f.write(f"{q}## 答え\nfake answer {' '.join(rnd.sample(_VOCAB, 5))} [1]\n\n[1] https://example.com\n"
                 f"## 確度\n{rnd.choice('高中低')} fake\n## 反対の資料・条件の違い\n探したが見つからなかった\n## まだ分からないこと\nfake\n{pv}")
-    with open(os.path.join(W, "children.jsonl"), "w") as f:
+    with open(os.path.join(W, "children.jsonl"), "w", encoding="utf-8") as f:
         for i in range(rnd.randint(2, 3) if kind == "T" else rnd.randint(0, 4)):
             ck = ["H", "X"] if kind == "D" else ["Q", "Q", "Q", "H", "C"]
             ch = {"question": f"fake child {i} {' '.join(rnd.sample(_VOCAB, 4))}?",
@@ -2290,7 +2409,7 @@ def fake_search(W, kind, pred=False):
                 else:
                     ch["kind"] = "H"
             f.write(json.dumps(ch, ensure_ascii=False) + "\n")
-    with open(os.path.join(W, "final.txt"), "w") as f:
+    with open(os.path.join(W, "final.txt"), "w", encoding="utf-8") as f:
         f.write("fake final\n")
     print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1000, "cached_input_tokens": 400,
                                                           "output_tokens": 100, "reasoning_output_tokens": 50}}), flush=True)
@@ -2314,7 +2433,7 @@ def fake_judge(J):
     body = json.dumps(j, ensure_ascii=False, indent=1)
     if rnd.random() < 0.3:
         body = "以下が判定です。\n```json\n" + body + "\n```\n以上"
-    with open(os.path.join(J, "judge.json"), "w") as f:
+    with open(os.path.join(J, "judge.json"), "w", encoding="utf-8") as f:
         f.write(body)
     print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 300, "cached_input_tokens": 0,
                                                           "output_tokens": 30, "reasoning_output_tokens": 20}}), flush=True)
@@ -2455,6 +2574,7 @@ COMMANDS = ("init", "run", "status", "tree", "export", "ingest", "pick", "add-ro
 
 
 def main(argv):
+    backends.utf8_stdio()
     if len(argv) < 2:
         print(__doc__)
         return 2

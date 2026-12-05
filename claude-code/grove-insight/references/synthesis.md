@@ -1,17 +1,17 @@
 # 台帳の統合と論の組み立て
 
-集めた事実から層のあるインサイトの木を構築する。最後に事実を一度抽象化し、理論の水準で組み直してから、一本の論理に組む。統合の各工程は Claude のサブエージェント(Agent ツール、バックグラウンド)に任せ、本体は判断と照合に集中する。
+集めた事実から層のあるインサイトの木を構築する。最後に事実を一度抽象化し、理論の水準で組み直してから、一本の論理に組む。統合の各工程は各役に任せ(起動の仕方は SKILL.md の「役の起動」)、本体は判断と照合に集中する。
 
 | 役 | 工程 | 担当 |
 |---|---|---|
-| 統合役 | 2 節(節目)、3a(最後) | Codex の GPT シリーズの最新の Terra(effort high。`scripts/codex_role.py` で起動) |
+| 統合役 | 2 節(節目)、3a(最後) | Codex の GPT シリーズの最新の Terra(effort high。`scripts/role.py` で起動) |
 | 証拠の束 | 3a | Codex の Terra(effort high、枝ごとに並列) |
-| 論の設計役(根幹) | 3b、3d | 最新の Claude Fable(`model: "fable"`) |
+| 論の設計役(根幹) | 3b、3d | Fable の役(起動の仕方は SKILL.md の「役の起動」) |
 | 前提と対立説明の検証、予測を確かめる H、実験 X | 3c | Codex の GPT シリーズの最新の Luna(effort high。X は `experiment_model`。grove.py が起動する) |
-| 監査役 | 3c | 最新の Claude Opus(`model: "opus"`) |
+| 監査役 | 3c | Opus の役(起動の仕方は SKILL.md の「役の起動」) |
 | 検査 | 3c、3e | `scripts/abstract_check.py`、`scripts/cite_check.py` |
 
-事実を束ねる仕事(節目の統合、証拠の束)は作業量が大半を占めるので安い Terra に任せ、論を組む仕事は Fable に集め、Opus は別の目で論を攻める役に置く。理論の地図(準備の工程、Fable)とその書き方は frameworks.md にある。Codex のモデルがあることは `python3 scripts/models.py terra >/dev/null && echo ok` で確かめる(explorer.md 1 節と同じ形)。Terra が使えなければ、統合役と証拠の束を最新の Claude Sonnet(`model: "sonnet"`)に置き換える。`config.json` の `role_backend` が `"codex"` なら、論の設計と改訂(Fable の役)は GPT シリーズの最新の Astra、批判的監査(Opus の役)は最新の Sol で回す。雛形は同じで、起動の型と、SendMessage の代わりの `--resume-from` は codex_roles.md にある。
+事実を束ねる仕事(節目の統合、証拠の束)は作業量が大半を占めるので安い Terra に任せ、論を組む仕事は Fable に集め、Opus は別の目で論を攻める役に置く。理論の地図(準備の工程、Fable)とその書き方は frameworks.md にある。Codex のモデルがあることは `python3 scripts/models.py terra >/dev/null && echo ok` で確かめる(explorer.md 1 節と同じ形)。Terra が使えなければ、統合役と証拠の束を Sonnet の役に置き換える。`config.json` の `role_backend` が `claude` 以外なら、Fable、Opus、Sonnet、Haiku の各役を `scripts/role.py` で回す。雛形は同じで、起動の型と読み替え、`--resume-from` は roles.md にある(`codex_role.py` は互換の入口として残る)。
 
 ## 1. 台帳の構成
 
@@ -110,7 +110,7 @@ thesis の直下には mechanism か principle だけを置く。
 grove.py が `ckpt/<k>.md` を書くたびに、本体は次を行う。スケジューラは止めない。
 
 1. 入力を作る。`python3 scripts/digest.py <dir> ckpt<k>` で、前回からの答えと事実を `synthesis/ckpt<k>/input.md` にまとめる。digest.py は、T ノードが返した理論(frames.jsonl の行)と pid つき H の判定も input.md に入れる。木の見取り図は `python3 scripts/grove.py tree <dir> --depth 3 > <dir>/synthesis/ckpt<k>/tree.txt` で作る
-2. 統合役を起動する(Terra、バックグラウンド)。下の雛形を `synthesis/ckpt<k>/prompt.md` に書き、`python3 scripts/codex_role.py "$DIR" ckpt<k> "$DIR/synthesis/ckpt<k>/prompt.md" --model terra --effort high --timeout-min 30` を Bash の `run_in_background` で起動する。長い入力ほど精度が落ちるので、渡すのは前回からの差分と、現在の木と枠組みに限る。記録(推論の要約を含む)は `roles/ckpt<k>/` に残る
+2. 統合役を起動する(Terra)。下の雛形を `synthesis/ckpt<k>/prompt.md` に書き、`python3 scripts/role.py "$DIR" ckpt<k> "$DIR/synthesis/ckpt<k>/prompt.md" --model terra --effort high --timeout-min 30` を背景で起動し、終わるのを待つ(待ち方は SKILL.md の「ハーネスごとの操作」)。長い入力ほど精度が落ちるので、渡すのは前回からの差分と、現在の木と枠組みに限る。記録(推論の要約を含む)は `roles/ckpt<k>/` に残る
 3. 統合役の仕事(雛形の 1〜12)は次のとおり。
    - 新しい事実を既存の命題の support / counter に付ける
    - 枝をまたいで事実を組み合わせ、どの資料も単独では言っていない命題を作る(`cross_branch: true`)
@@ -121,7 +121,7 @@ grove.py が `ckpt/<k>.md` を書くたびに、本体は次を行う。スケ�
    - 原理に予測を登録し、登録済みの予測を新しい事実と pid つき H の判定で判定する
    - どの機構でも説明できない観測を記録する
    - 出力: `synthesis/ckpt<k>/` に `insights.json`、`frameworks.json`、`proposals.jsonl`(steer の add 形式、最大 8 件)、`notes.md`
-4. 本体が照合する: 統合役が論の中核に置いた事実のうち、未照合のもの 3〜5 件を本体が WebFetch で原文と照らす。結果は `python3 scripts/grove.py mark <dir> F12 confirmed|contradicted|unverifiable` で台帳に記録する
+4. 本体が照合する: 統合役が論の中核に置いた事実のうち、未照合のもの 3〜5 件を本体がページを開いて原文と照らす(開き方は SKILL.md の「ハーネスごとの操作」)。結果は `python3 scripts/grove.py mark <dir> F12 confirmed|contradicted|unverifiable` で台帳に記録する
 5. 本体が採否を決める: `insights.json` と `frameworks.json` を `ledger/` に反映し、提案から 6 件以内を選んで `steer.jsonl` に足す。根の問いから外れた枝は `prune` する。統合役が動いている間に本体が frameworks.json を直したとき(ユーザーの追加の観点など)は、反映のときに統合役の出力へ同じ変更を足し直す
 6. 停滞を確認する: 信念の更新数が 2 回続けて 0 なら、同じ筋を掘り続けている。W ノードを増やすか、`gaps` から別の筋の Q ノードを立てる。`anomalies` が増え続け、どの理論にも当てはまらないなら、より合う理論を探す T を足す
 
@@ -191,7 +191,7 @@ insights.json、frameworks.json(どちらも全体を書く)、proposals.jsonl(1
 "frameworks"(理論の名前の配列)を足す)、notes.md。最終メッセージは 5 行以内。
 ````
 
-`{skill}` は `~/.claude/skills/grove-insight` である。
+`{skill}` はこのスキルのフォルダ(SKILL.md の「ハーネスごとの操作」)である。
 
 ## 3. 最終組み立ての工程
 
@@ -226,20 +226,20 @@ grove.py が終わったら(`FINISHED`)、次の順に進める。安いモデ�
 
 事実を束ねる仕事は判断より作業量の比重が大きいため、Codex の Terra(effort high)に任せる。Fable は束ねられた証拠を読んで論を組み、Opus はその論を攻める。
 
-1. 枝ごとの証拠の束: 根の直下の枝(第 1 層の Q と T)ごとに Terra を 1 体ずつ並列に起動する(`scripts/codex_role.py`、下の雛形 A)。同時起動は 6 体までとする。枝の事実が 150 件を超えるときは、深さ 3 の部分木で分ける
+1. 枝ごとの証拠の束: 根の直下の枝(第 1 層の Q と T)ごとに Terra を 1 体ずつ並列に起動する(`scripts/role.py`、下の雛形 A)。同時起動は 6 体までとする。枝の事実が 150 件を超えるときは、深さ 3 の部分木で分ける
 2. 最後の統合: 束が全部返ったら、Terra を 1 体起動し、2 節の統合役の雛形(`ckpt{k}` を `final` に読み替え)で insights.json と frameworks.json の最終版を作らせる。入力は `digest.py <dir> final --all` の input.md ではなく束(`synthesis/briefs/*.md`)と現在の台帳にする
 3. 本体が `ledger/` に反映し、`python3 scripts/facts_index.py "$DIR"` で事実の一覧を作る
 
 ```bash
-cd ~/.claude/skills/grove-insight
+cd {skill}
 python3 scripts/grove.py tree "$DIR" --depth 1          # 根の直下の枝の id を拾う
 for B in N1 N2 N3; do                                   # 枝ごとにプロンプトを書いてから
-  python3 scripts/codex_role.py "$DIR" brief_$B "$DIR/synthesis/briefs/prompt_$B.md" \
+  python3 scripts/role.py "$DIR" brief_$B "$DIR/synthesis/briefs/prompt_$B.md" \
     --model terra --effort high --timeout-min 40 > "$DIR/roles/brief_$B.out" 2>&1 &
 done; wait
 ```
 
-`codex_role.py` は stdin を閉じ、120 秒たっても出力が無ければ停止扱いにする。記録は `roles/<name>/`(prompt.md、events.jsonl、final.txt、trajectory.md)に残る。本体は Bash の `run_in_background` で起動し、完了通知を待つ。
+`role.py` は stdin を閉じ、120 秒たっても出力が無ければ停止扱いにする。記録は `roles/<name>/`(prompt.md、events.jsonl、final.txt、trajectory.md)に残る。本体は背景で起動し、終わるのを待つ(待ち方は SKILL.md の「ハーネスごとの操作」)。
 
 #### 雛形 A: 証拠の束の作成指示
 
@@ -279,7 +279,7 @@ frameworks.json のどの理論(M id)の予測に、どの束が当たるか外�
 
 ### 3b. 論の設計
 
-この工程がスキルの根幹で、担当は Claude Fable(Agent ツール、`model: "fable"`、バックグラウンド)の 1 体、所要時間は 20〜40 分(推定)である。3d で同じ文脈に改訂を頼むので、エージェントの id を控える。
+この工程がスキルの根幹で、担当は Fable の役(起動の仕方は SKILL.md の「役の起動」)の 1 体、所要時間は 20〜40 分(推定)である。3d で同じ文脈に改訂を頼むので、エージェントの id または役の name を控える。
 
 仕事は束ねられた証拠を一度抽象化して理論の水準で組み直し、根の問いに答える一本の論を設計することである。論は「なぜ」の問いの連鎖で組む。手本は、前の章が出した問いに次の章が答え、中心の機構を章をまたいで使い回す報告書の型である。たとえば「なぜ A が起きたか → なぜ A は続くか → だから何が起きるか」と問いを連鎖させ、一つの機構を 3 つの章で使う。
 
@@ -421,7 +421,7 @@ tests.jsonl の行を steer で足し、run を再開する。探索は終わっ
 
 1. `{"op":"budget","runs":<今の消化数 + 行数>}` を steer.jsonl に書く。経過が `wall_minutes` に達して終わっていたら `{"op":"wall","minutes":<今の経過 + 30>}` も書く
 2. tests.jsonl の行を steer.jsonl に追記する。`assumption` の欄は grove.py が無視するので、検索役への指示は `why` に前提の文を入れて伝える
-3. `grove.py run` を SKILL.md 2 節と同じ形で起動し、FINISHED までバックグラウンドのコマンドで待つ
+3. `grove.py run` を SKILL.md 2 節と同じ形で起動し、FINISHED まで背景で待つ(待ち方は SKILL.md の「ハーネスごとの操作」)
 
 kind X は `config.json` の `experiment_model`(既定は空で、空なら検索役と同じモデル)で動く。計算が重い(数理モデルを解く、シミュレーションを回す)なら、`experiment_model` を `sol`、`experiment_effort` を `high` にする。
 
@@ -519,7 +519,7 @@ python3 scripts/abstract_check.py "$DIR"     # 結果は synthesis/abstract_chec
 
 ### 3d. 改訂と骨格の作成
 
-検証、監査、検査が返ったら、本体は 3b と同じ Fable に SendMessage で次を送る(文脈が切れていれば、新しい Fable に reframe.md と下の指示を渡す)。修正は 1 回だけで、骨格もこの 1 体が書く。
+検証、監査、検査が返ったら、本体は 3b と同じ Fable の役に同じ文脈で続けて次を送る(SKILL.md の「役の起動」。`role.py` では `--resume-from`。文脈が切れていれば、新しい Fable の役に reframe.md と下の指示を渡す)。修正は 1 回だけで、骨格もこの 1 体が書く。
 
 ````markdown
 次を読み、reframe.md を直してから、骨格 {dir}/synthesis/spine.md を書く。
@@ -611,7 +611,7 @@ spine.md の 1 行目に決定の記録をコメントで残す。
 
 ## 5. 費用と時間の目安
 
-モデルの分担は次のとおりである。費用は計測していない。実費は `trajectory.py export` の `trajectories/index.tsv`(Codex 側)と、Agent ツールの使用量の表示(Claude 側)をもとに、実行ごとに付録 A に記録する。
+モデルの分担は次のとおりである。費用は計測していない。実費は `trajectory.py export` の `trajectories/index.tsv` をもとに、実行ごとに付録 A に記録する。
 
 | 工程 | 担当 | 時間(壁時計) | 入力の規模(推定) |
 |---|---|---|---|
@@ -628,4 +628,4 @@ Claude の呼び出しは Fable が 2 回(地図を入れて 3 回)、Opus が�
 
 ## 6. 「軽く」指定時の手順
 
-「軽く」(runs 30 / concurrency 6)では、3a の証拠の束を省き(最後の統合だけを Terra で回す)、3b と 3d を Opus(`model: "opus"`)で回し、3c の検証は前提の検証 3 本までにする。前提の台帳と論証ステップの 9 行は省かない。
+「軽く」(runs 30 / concurrency 6)では、3a の証拠の束を省き(最後の統合だけを Terra で回す)、3b と 3d を Opus の役で回し、3c の検証は前提の検証 3 本までにする。前提の台帳と論証ステップの 9 行は省かない。

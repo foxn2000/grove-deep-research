@@ -2,7 +2,7 @@
 
 ## 1. 検索役の選び方
 
-既定は Codex の GPT シリーズの最新の Luna である。使えないときは最新の Claude Haiku にする。ユーザーが指定したらそれに従う。
+既定は Codex の GPT シリーズの最新の Luna である。使えないときは Claude Code の最新の Haiku(Agent ツール)にする。Antigravity CLI(`agy`)はユーザーの指示があるときだけ検索役に使い、既定の切り替え先にしない。通常の使い方(Google アカウントのサインイン)では、`agy` は付属の `search_web` で検索できる。OpenRouter などのゲートウェイ経由で使うときだけ `search_web` が動かず(2026-12-04、agy 1.5.24 で実測)、検索役には使えない。
 
 Luna の slug はバージョンごとに変わる。`~/.codex/models_cache.json` のうち一覧に出ている(`visibility` が `hide` でない)`gpt-<版>-luna` からバージョンが最大のものを選び、`$LUNA` に入れて渡す。起動する前に、次のコマンドを同じシェルで実行しておく。
 
@@ -11,12 +11,15 @@ LUNA=$(python3 -c 'import json,os,re;ms=json.load(open(os.path.expanduser("~/.co
 codex login status < /dev/null 2>&1 | grep -q 'Logged in' \
   && [ -n "$LUNA" ] && echo "codex $LUNA"
 # 通らなければ Haiku(Agent ツール、model: haiku)
+# agy を使う場合の確認
+command -v agy >/dev/null && agy --version
 ```
 
 | 検索役 | Web 検索と本文取得 | 費用 |
 |---|---|---|
 | Codex + Luna(`$LUNA`) | 付属の web_search(`-c tools.web_search=true`)。検索、ページを開くこと、ページ内の検索ができる | ChatGPT サブスク枠 |
 | Haiku | Claude Code の WebSearch / WebFetch | Claude の利用枠 |
+| agy | 付属の `search_web`(通常のサインイン)と `curl`(`read_url_content` はモデルに渡らない。ゲートウェイ経由では `search_web` が動かない) | Antigravity の利用枠 |
 
 ## 2. 起動手順
 
@@ -40,6 +43,21 @@ echo $! > "$W/pid"
 ### Haiku の起動
 
 Agent ツールを `model: "haiku"`、`subagent_type: "general-purpose"`、`run_in_background: true` で呼び、`prompt.md` の中身をそのまま渡す。作業ディレクトリは指示の中に `$W` の絶対パスで書く。完了通知を待ってから回収する。
+
+### agy の起動
+
+起動の形、ファイル書き込み、`curl` 許可とシェル拒否の挙動は 2026-12-04 に agy 1.5.24 で実測した。
+
+```bash
+mkdir -p "$W"
+(cd "$W" && exec timeout 1800 agy -p "$(cat "$W/prompt.md")" --model <model> --output-format json --mode accept-edits --settings '{"permissions":{"allow":["command(curl)"]}}' --print-timeout 25m --log-file "$W/agy.log" < /dev/null > "$W/result.json" 2> "$W/stderr.log") &
+echo $! > "$W/pid"
+```
+
+- 結果は `$W/result.json` の `.response` に入る。`.status` が `SUCCESS` でなければ失敗である
+- `--mode accept-edits` で `$W` へのファイル書き込みが通る(2026-12-04、agy 1.5.24 で実測)。CLI のモデルには `read_url_content` が渡らないので、`--settings '{"permissions":{"allow":["command(curl)"]}}'` で `curl` だけ許可してページを取得させる。許可していないシェルコマンドはヘッドレスでは拒否され、exit 0(`status` は `SUCCESS`)のまま `result.json` の `.denied_actions` に出る(同実測)
+- 通常の使い方(Google アカウントのサインイン)では、`agy` は付属の `search_web` で検索できる。OpenRouter などのゲートウェイ経由で使うときだけ `search_web` が動かず(2026-12-04、agy 1.5.24 で実測)、検索役には使えない
+- 複数の検索役を同時に起動するときは、上のコマンドを `W` ごとに繰り返す。終了したかどうかは `kill -0 "$(cat "$W/pid")"` で確かめる
 
 ### 停止手順
 

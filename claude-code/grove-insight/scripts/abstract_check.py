@@ -28,6 +28,11 @@ import os
 import re
 import sys
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import backends
+
 VERDICTS = ("supported", "contradicted", "mixed", "untested")
 R_LINES = ["なぜの問い", "理論", "予測される観測", "台帳での確認", "反対の観測", "採らなかった説明", "依存する前提",
            "具体へ戻る", "元の木との対応"]
@@ -129,6 +134,7 @@ def sections(lines):
 
 
 def main():
+    backends.utf8_stdio()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("dir")
     ap.add_argument("--file", default="synthesis/reframe.md")

@@ -12,6 +12,11 @@ import subprocess
 import sys
 import tempfile
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import backends
+
 SWIFT = r"""
 import Foundation
 import PDFKit
@@ -56,6 +61,7 @@ for s in a[4...] {
 
 
 def main():
+    backends.utf8_stdio()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("pdf")
     ap.add_argument("outdir")
@@ -72,7 +78,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     fd, sw = tempfile.mkstemp(suffix=".swift", prefix="pdf_pages_")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(SWIFT)
         r = subprocess.run(["swift", sw, pdf, out, str(a.width)] + [str(p) for p in a.pages],
                            stdin=subprocess.DEVNULL, timeout=a.timeout)

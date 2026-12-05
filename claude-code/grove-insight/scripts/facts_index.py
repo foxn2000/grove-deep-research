@@ -21,6 +21,11 @@ import os
 import re
 import sys
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import backends
+
 
 def clean(s):
     return re.sub(r"[\t\r\n]+", " ", str(s or "")).strip()
@@ -49,6 +54,7 @@ def origin_key(url):
 
 
 def main():
+    backends.utf8_stdio()
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
         print(__doc__)
         sys.exit(0 if len(sys.argv) >= 2 else 2)

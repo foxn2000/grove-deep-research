@@ -86,7 +86,7 @@ HTML 担当はこのスクリプトをゼロから書く。満たすべき要件
 
 ### 2.4 作成とレビューの手順
 
-1. HTML 担当(Opus、背景。`role_backend` が `"codex"` なら `codex_role.py --as sonnet`)に、`report.md`、`synthesis/footnotes.json`、`figs/plan.md`、`tree_export.json`、`ledger/insights.json`、`ledger/frameworks.json`、`synthesis/spine.md`、`synthesis/outline.md`、この 2 節を渡す。`synthesis/build_html.py` を書かせ、そこから `report.html` と `figs/*.svg` を出させる
+1. HTML 担当(Opus の役。起動の仕方は SKILL.md の「役の起動」。`role_backend` が `claude` 以外なら `role.py --as sonnet`、roles.md)に、`report.md`、`synthesis/footnotes.json`、`figs/plan.md`、`tree_export.json`、`ledger/insights.json`、`ledger/frameworks.json`、`synthesis/spine.md`、`synthesis/outline.md`、この 2 節を渡す。`synthesis/build_html.py` を書かせ、そこから `report.html` と `figs/*.svg` を出させる
 2. 中立レビュー(Sonnet、背景、HTML 担当とは別): ブラウザ相当の環境で開き(headless Chrome で 1280px と 375px のスクリーンショットを撮る)、次を点検して指摘を番号つきで返す
    - 冒頭: 最初の画面に題、1 行目、要約の問いと答えが入るか。規模の数字と番号の凡例が本文に出ていないか
    - 文章: 要約だけ読んで「要するに」を 5 行で書けるか。本文の 3 か所を無作為に選び、段落頭の文で話が追えるか、定義なしの語が無いか、数字に比較の相手があるか
@@ -96,7 +96,7 @@ HTML 担当はこのスクリプトをゼロから書く。満たすべき要件
    - 色の意味の説明があるか、375px で横スクロールが出ないか
 3. 指摘を HTML 担当に直させる。反復は 2 回までとする。文章の指摘は執筆役に戻し、report.md を直してから HTML を作り直す(writing.md 5 節の 4.3 を回す)
 4. 本体が最後に開いて確かめる(スクリーンショットを見る)
-5. 成果物は SendUserFile で送る。SendUserFile が使えない環境では、`report.md` と `report.html`(作ったなら `report.pdf`)の絶対パスを返答に書く
+5. 成果物(`report.md` と `report.html`、作ったなら `report.pdf`)を渡す(渡し方は SKILL.md)
 
 ## 3. PDF の生成手順
 

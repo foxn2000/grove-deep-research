@@ -2,14 +2,34 @@
 
 ## 1. 検索役の選び方
 
-既定は Codex の GPT シリーズの最新の Luna、reasoning effort high である。ユーザーが指定したらそれに従う。
+検索役は次の順序で選ぶ。ユーザーが指定したらそれに従う。
+
+1. **Codex が既定**(`worker: "codex"`、Codex の GPT シリーズの最新の Luna、reasoning effort high)。`codex login status` が通り、Luna の slug が解決できれば `codex` を使う
+2. **Codex が使えなければ Claude Code**(`worker: "claude-cli"`、`claude -p`、既定のモデルは Haiku)にする
+3. **Antigravity CLI(`agy`)はユーザーが指示したときだけ**検索役(`worker: "agy"`)に使い、既定の切り替え先にしない
+4. Claude Code 本体で `claude -p` も使えないときは、Agent ツールの `claude`(pick / ingest)で回す。Antigravity CLI 本体で Codex も Claude Code も使えないときは、ユーザーに `agy` を検索役にしてよいかを尋ねる(勝手に切り替えない)
+
+確認のコマンドは次のとおりである。
 
 ```bash
+# 1. codex(既定)
 codex login status < /dev/null 2>&1 | grep -q 'Logged in' \
   && python3 scripts/models.py luna >/dev/null && echo codex
+
+# 2. claude-cli(codex が使えないとき)
+claude auth status < /dev/null 2>&1 && echo claude-cli
+
+# 3. agy(ユーザーが指示したとき、または判定役・役で使うとき)
+agy --version < /dev/null 2>&1 && echo agy
+# ゲートウェイ経由の環境変数の確認(API キーの長さが 0 でないこと)
+echo "url=${AGY_LLM_GATEWAY_URL:-} wire=${AGY_LLM_GATEWAY_WIRE_PROTOCOL:-} key_len=${#AGY_LLM_GATEWAY_API_KEY} pro=${AGY_LLM_GATEWAY_TIER_PRO:-}"
 ```
 
-通らなければ、`config.json` の `worker` を `claude` にする。この場合 `grove.py run` は起動を拒否するので、2 段階で回す。まず `python3 scripts/grove.py pick <dir> --n <空き数>` が次のノードを選んで `nodes/<id>/prompt.md` を書き出す。次に本体が Agent ツール(`model: "haiku"`、`run_in_background: true`)に prompt.md の中身を渡して回し、終わったら `python3 scripts/grove.py ingest <dir> <id>` で取り込む(判定役を省くなら `--no-judge` を付ける)。同時数は 6 以下にする。worker=claude のときは kind X を使わない(Haiku の sandbox で実験を回さない)。統合役や検索役が X を出したら、`prune` するか、文献で確かめる H に書き換えて足す。
+通常の使い方(Google アカウントのサインイン)では、`agy` は付属の `search_web` で検索できる。OpenRouter などのゲートウェイ経由で使うときだけ `search_web` が動かず(2026-12-04、agy 1.5.24 で実測)、検索役には使えない。ゲートウェイ経由の `agy` は判定役(`judge_worker`)と役(`role_backend` / `roles`)に使える(同実測)。ゲートウェイ経由で `grove.py` と `role.py` を起動するときは、起動するシェルに `AGY_LLM_GATEWAY_URL`、`AGY_LLM_GATEWAY_WIRE_PROTOCOL`、`AGY_LLM_GATEWAY_API_KEY`、`AGY_LLM_GATEWAY_TIER_PRO` / `TIER_FLASH` / `TIER_FLASH_LITE` が入っていること(`echo ${#AGY_LLM_GATEWAY_API_KEY}` が 0 でない)を確かめる。
+
+Claude Code 本体で `claude -p` も使えないとき、または本体のサブエージェントで回すときは、`config.json` の `worker` を `external`(Claude Code では従来の `claude` も同じ扱い)にする。この場合 `grove.py run` は起動を拒否するので、2 段階で回す。まず `python3 scripts/grove.py pick <dir> --n <空き数>` が次のノードを選んで `nodes/<id>/prompt.md` を書き出す。次に本体のサブエージェントの機能(起動の仕方は SKILL.md の「ハーネスごとの操作」)に prompt.md の中身を渡して回し、終わったら `python3 scripts/grove.py ingest <dir> <id>` で取り込む(判定役を省くなら `--no-judge` を付ける)。同時数は 6 以下にする。
+
+kind X は `experiment_worker`(既定 `codex`)で回す。codex が使えない環境では X を使わない(統合役や検索役が X を出したら、`prune` するか、文献で確かめる H に書き換えて足す)。
 
 ## 2. 検索役の調査方針
 

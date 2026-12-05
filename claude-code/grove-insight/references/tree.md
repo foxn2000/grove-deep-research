@@ -39,8 +39,10 @@ report.md / report.html / report.pdf
   "max_children": 4,
   "wall_minutes": 120,
   "checkpoint_every": 12,
-  "model": "luna",
+  "model": "",
   "effort": "high",
+  "judge_worker": "",
+  "judge_model": "",
   "judge_effort": "high",
   "worker": "codex",
   "node_timeout_min": 30,
@@ -48,6 +50,7 @@ report.md / report.html / report.pdf
   "page_cap": 35,
   "branch_cap": 4,
   "mode": "research",
+  "experiment_worker": "codex",
   "experiment_network": true,
   "experiment_timeout_min": 45,
   "experiment_data_cap_mb": 300,
@@ -57,18 +60,21 @@ report.md / report.html / report.pdf
   "experiment_model": "",
   "experiment_effort": "",
   "role_backend": "claude",
-  "codex_models": {"fable": "astra", "opus": "sol", "sonnet": "terra"},
-  "codex_effort": "high"
+  "roles": {},
+  "codex_models": {"fable": "astra", "opus": "sol", "sonnet": "terra", "haiku": "luna"},
+  "codex_effort": "high",
+  "agy_models": {}
 }
 ```
 
 - `runs`: 検索役を何本走らせるか。ユーザーの「N 周」はこの値にする(1 周 = 検索役 1 本の掘り)。判定役の呼び出しは数えない
 - `concurrency`: 同時に走らせる検索役の本数。ユーザーの「サブエージェント N 本」はこの値にする
+- `worker`、`model`、`judge_worker`、`judge_model`: 検索役と判定役のハーネス(`codex` | `claude-cli` | `agy` | `external` | `claude`)とモデルを指定する。`model` が空ならハーネスの既定(`codex` は `luna`、`claude-cli` は `haiku`、`agy` は `AGY_LLM_GATEWAY_TIER_PRO` があればその値、無ければ空)を使う。`judge_worker` と `judge_model` が空なら `worker` と `model` と同じにする。通常の使い方(Google アカウントのサインイン)では `agy` は付属の `search_web` で検索できる。OpenRouter などのゲートウェイ経由で使うときだけ `search_web` が動かず(2026-12-04、agy 1.5.24 で実測)、検索役には使えない(ゲートウェイ経由は `judge_worker` に使える。同実測)。`external` と `claude` のとき `grove.py run` は起動を拒否し、`pick` / `ingest` で回す(explorer.md 1 節)
 - `branch_cap`: 根の直下の枝 1 本あたりの同時実行の上限。同じ調査方針の検索役を 1 つの枝に並べても、4 体前後で新しく出る資料が頭打ちになる。同時数を増やすときは枝を増やす
 - `mode`: `research`(既定。集めて洞察する)か `think`(思索モード。thinking.md)を指定する。`think` では kind X と D を使う
-- `experiment_*`, `local_data`: 実験ノード(kind X)の設定。X は思索モードのほか、組み立て工程の検証(synthesis.md 3c)でも使う。`experiment_model` と `experiment_effort` が空でなければ、X だけそのモデルで動く(数理モデルを解くなら `sol` と `high`)。`local_data` はユーザーが指定したローカルデータの絶対パス(読み取りのみ)である。X ノードの add に `local_data` があればそれを使い、無ければ config の値を使う
-- `reasoning_summary`(既定 `detailed`)、`keep_rollout`(既定 true): Codex の実行記録の保存。`keep_rollout` が true なら `--ephemeral` を付けず、終わるたびに `scripts/trajectory.py` が rollout を `nodes/<id>/trajectory/` と `nodes/<id>/judge/trajectory/` に写し、`trajectory.md` を書く。探索の終わりに `trajectories/index.tsv` を書く
-- `role_backend`(既定 `claude`)、`codex_models`、`codex_effort`: Claude のサブエージェントの役を Codex で回すかどうかと、その読み替えの表を指定する。grove.py は読まず、本体と `scripts/codex_role.py --as` が読む(codex_roles.md)
+- `experiment_*`, `local_data`: 実験ノード(kind X)の設定。X は思索モードのほか、組み立て工程の検証(synthesis.md 3c)でも使う。`experiment_worker`(既定 `codex`)が `codex` 以外なら grove.py は X ノードを起動せず失敗として閉じる。`experiment_model` と `experiment_effort` が空でなければ、X だけそのモデルで動く(数理モデルを解くなら `sol` と `high`)。`local_data` はユーザーが指定したローカルデータの絶対パス(読み取りのみ)である。X ノードの add に `local_data` があればそれを使い、無ければ config の値を使う
+- `reasoning_summary`(既定 `detailed`)、`keep_rollout`(既定 true): 子の実行記録の保存。`keep_rollout` が true なら記録を残し(`codex` は `--ephemeral` を付けない、`claude-cli` は `--no-session-persistence` を付けない)、終わるたびに `scripts/trajectory.py` が `nodes/<id>/trajectory/` と `nodes/<id>/judge/trajectory/` に写して `trajectory.md` と `trajectory.jsonl` を書く。探索の終わりに `trajectories/index.tsv` を書く
+- `role_backend`(既定 `claude`)、`roles`、`codex_models`、`codex_effort`、`agy_models`: 役のハーネスと、役ごとの上書き・読み替えの表を指定する。grove.py は読まず、本体と `scripts/role.py --as` が読む(roles.md)
 - 指定が無いときは上の値を既定とする。「軽く」なら runs 30 / concurrency 6、「徹底的に」なら runs 200 / concurrency 12 / wall 180 にする
 
 ## 3. ノードの構造と種類
@@ -254,11 +260,13 @@ python3 scripts/grove.py run <dir>           # スケジューラ本体(前景�
 python3 scripts/grove.py status <dir>        # status.md を標準出力に
 python3 scripts/grove.py tree <dir> [--depth N]  # 木を字下げで表示(id, kind, status, r, 問い)
 python3 scripts/grove.py export <dir>        # report 用の tree_export.json(ノード + 答え + 事実の参照)
-python3 scripts/grove.py pick <dir> --n N    # worker=claude のとき、次のノードを選んで prompt.md を書き出す
+python3 scripts/grove.py pick <dir> --n N    # worker=external(または claude)のとき、次のノードを選んで prompt.md を書き出す
 python3 scripts/grove.py ingest <dir> <id> [--no-judge]  # 外で回したノードを取り込む
 python3 scripts/grove.py mark <dir> <F id> confirmed|contradicted|unverifiable [--note ".."]  # 照合の印
 python3 scripts/grove.py add-fact <dir> '<json>'  # 本体が検算・訂正した値を事実に足す(1 件か配列。claim と url が必須。node=MAIN、checked 既定 confirmed。F id と S id を出す)
 python3 scripts/grove.py run <dir> --dry     # 検索役と判定役を偽物にして木の伸び方だけ試す(課金なし)
 GROVE_FAKE=1 python3 scripts/grove.py run <dir>  # --dry と同じ。偽の検索役は T に frames.jsonl を、予測の検証に判定の行を返す
 python3 scripts/grove.py --help              # usage を出して終わる。未知のサブコマンドも usage を出し、何も作らない
+python3 scripts/role.py <dir> <name> <prompt_file> [--as fable|opus|sonnet|haiku] [--backend codex|claude-cli|agy] [--resume-from <前の name>]  # 役を起動する(roles.md)
+python3 scripts/trajectory.py claude-agent <dir> <name> <agent_id>  # Agent ツールのサブエージェントの記録を roles/<name>/ に取り込む
 ```

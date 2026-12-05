@@ -1,6 +1,6 @@
 ---
 name: grove-insight
-description: 問いの木を深く伸ばし、集めた事実を一度抽象化してから一本の論に組み直すディープリサーチ。検索役(既定は Codex の GPT シリーズの最新の Luna、reasoning effort high)を「1 本の問いを受け持つ研究者」として並列に走らせ、答えと一緒に次の問いを持ち帰らせる。スケジューラが Marlin / AB-MCTS 風の Thompson sampling で「深めるか、広げるか」を選び、問い A → A' → A'' と木を深く伸ばす。事実は出典の系統(最初に出した一次資料)つきで共同の台帳に記録し、命題は観測・機構・原理の層を持つインサイトの木として構築する。素朴な問い(根の問いに出てくる基本の量や概念を、初学者が最初に聞く形で問うもの)と理論の地図を最初に立て、事実を束ねる作業は安い Codex の Terra に任せ、根幹の論の設計は最新の Claude Fable が行う。論は「なぜ」の問いの連鎖で組み、段ごとに採らなかった説明と退けた理由、依存する前提(通説の前提を含む)を書き、Opus が反証する立場で監査し、前提と対立説明を検索と実験で確かめてから Fable が直す。Codex の検索役・統合役・実験役の実行記録(推論の要約、検索、ツールの出力、トークン数)はノードごとに保存する。報告書は番号を知らなくても読める日本語の文章で、要約、本文、注、付録の順に書き、エージェントの動作は末尾の付録にまとめる。図表入りの Markdown とインタラクティブな HTML(求められれば PDF)を作る。思索モードでは、仮説同士の突き合わせ、手元での軽い実験、新しい命題の着想と Elo の試合まで行う。1〜2 時間かけて、ふつうの検索では出ない資料と、理論に裏付けられた洞察を得たいときに使う。「木で深く調べて」「grove-insight」「熟考したリサーチ」「洞察まで出して」「思慮深く」「理解の深いレポート」「本質から」「理論的に」「思索モードで」「仮説を立てて検証まで」「◯周回して」「サブエージェント◯本で」等で発動する。1 回の検索で済む事実確認、短時間で浅く広く集めたいとき(grove-search)、知らない分野の全体像をつかむキャッチアップには使わない。
+description: 問いの木を深く伸ばし、集めた事実を一度抽象化してから一本の論に組み直すディープリサーチ。検索役(既定は Codex の GPT シリーズの最新の Luna、reasoning effort high)を「1 本の問いを受け持つ研究者」として並列に走らせ、答えと一緒に次の問いを持ち帰らせる。スケジューラが Marlin / AB-MCTS 風の Thompson sampling で「深めるか、広げるか」を選び、問い A → A' → A'' と木を深く伸ばす。事実は出典の系統(最初に出した一次資料)つきで共同の台帳に記録し、命題は観測・機構・原理の層を持つインサイトの木として構築する。素朴な問い(根の問いに出てくる基本の量や概念を、初学者が最初に聞く形で問うもの)と理論の地図を最初に立て、事実を束ねる作業は安い Codex の Terra に任せ、根幹の論の設計は最新の Claude Fable が行う。論は「なぜ」の問いの連鎖で組み、段ごとに採らなかった説明と退けた理由、依存する前提(通説の前提を含む)を書き、Opus が反証する立場で監査し、前提と対立説明を検索と実験で確かめてから Fable が直す。検索役・統合役・実験役と各役の実行記録(推論の要約、検索、ツールの出力、トークン数)は、Claude Code、Codex、Antigravity CLI のどれで動かしても同じ形でノードごとに保存し、まとめる。報告書は番号を知らなくても読める日本語の文章で、要約、本文、注、付録の順に書き、エージェントの動作は末尾の付録にまとめる。図表入りの Markdown とインタラクティブな HTML(求められれば PDF)を作る。思索モードでは、仮説同士の突き合わせ、手元での軽い実験、新しい命題の着想と Elo の試合まで行う。1〜2 時間かけて、ふつうの検索では出ない資料と、理論に裏付けられた洞察を得たいときに使う。「木で深く調べて」「grove-insight」「熟考したリサーチ」「洞察まで出して」「思慮深く」「理解の深いレポート」「本質から」「理論的に」「思索モードで」「仮説を立てて検証まで」「◯周回して」「サブエージェント◯本で」等で発動する。1 回の検索で済む事実確認、短時間で浅く広く集めたいとき(grove-search)、知らない分野の全体像をつかむキャッチアップには使わない。
 ---
 
 # grove-insight: 問いの木と抽象化によるディープリサーチ
@@ -23,15 +23,29 @@ description: 問いの木を深く伸ばし、集めた事実を一度抽象化�
 | 検索役 | Codex の Luna(effort high、Web 検索) | 1 本の問いに答え、子の問いを出す。kind で調査方針が変わる。kind T は理論の原典と予測を取る |
 | 判定役 | Codex の Luna(effort high、検索なし) | 検索役の成果を採点し、子の問いの価値と重複を判定する |
 | 理論の地図、論の設計役(根幹) | Claude Fable(`model: "fable"`) | 素朴な問いに関わる理論の候補と予測を出す(準備)。最後に、証拠の束から問いの連鎖、論証ステップ、採らなかった説明、前提の台帳を設計し(3b)、検証と監査を受けて直し、骨格と構成案を書く(3d、4.0) |
-| 統合役、証拠の束 | Codex の最新の Terra(effort high。`scripts/codex_role.py`) | 節目ごとに事実をインサイトの木に組み、層を付け、予測を登録し、根拠の弱い箇所を確かめる問いを出す。最後に枝ごとの証拠を束ねる |
+| 統合役、証拠の束 | Codex の最新の Terra(effort high。`scripts/role.py`) | 節目ごとに事実をインサイトの木に組み、層を付け、予測を登録し、根拠の弱い箇所を確かめる問いを出す。最後に枝ごとの証拠を束ねる |
 | 実験役 | Codex(`experiment_model`。既定は検索役と同じ。数理モデルを解くなら最新の Sol) | kind X。手元で計算・シミュレーションし、前提や予測を確かめる |
 | 監査役、執筆役 | 最新の Claude Opus(`model: "opus"`) | 論を反証する立場で、連鎖の切れ目、立っていない退け方、書かれていない前提を探す(3c)。report.md を書く |
 | 読者役、推敲役、中立レビュー | 最新の Claude Sonnet(`model: "sonnet"`) | 本文の読みにくさの指摘(読者役)、yomiyasu の規範による文の推敲(推敲役、読者役とは別の文脈)、HTML の点検 |
 | 要旨の検査 | 最新の Claude Haiku(`model: "haiku"`) | 冒頭だけを読んで主張を 3 文で言えるかを試す |
 
-**Claude の役を Codex に移すモード**: `config.json` の `role_backend` を `"codex"` にすると、上の表の Claude の役を `scripts/codex_role.py --as fable|opus|sonnet` で回す。読み替えの既定は Fable → 最新の Astra、Opus → Sol、Sonnet → Terra で、要旨の検査(Haiku)は読み替えない。同じ文脈での続き(SendMessage)は `--resume-from` で Codex のセッションを再開する。手順は [references/codex_roles.md](references/codex_roles.md) にある。
+**ハーネスの切り替え**: 検索役は `config.json` の `worker` で決める。`codex` が既定で、使えなければ `claude-cli`(`claude -p`、既定は Haiku)、`claude -p` も使えなければ Agent ツールの `claude`(pick / ingest)にする。`agy` はユーザーの指示があるときだけ検索役に使い、既定の切り替え先にはしない。判定役は `judge_worker`(空なら `worker` と同じ)で別に指定できる。通常の使い方(Google アカウントのサインイン)では、`agy` は付属の `search_web` で検索できる。OpenRouter などのゲートウェイ経由で使うときだけ `search_web` が動かず(2026-12-04、agy 1.5.24 で実測)、検索役には使えない。ゲートウェイ経由の `agy` は判定役(`judge_worker`)と役(`role_backend` / `roles`)に使える(同実測)。役(Fable、Opus、Sonnet、Haiku)は `role_backend`(既定は Agent ツールの `claude`。ほかに `claude-cli`、`codex`、`agy`)でまとめて替えられ、`roles` で役ごとの上書きもできる。`role_backend` が `claude` 以外の役は `scripts/role.py` で起動し、同じ文脈の続きは `--resume-from` で再開する。手順と読み替えの表は [references/roles.md](references/roles.md) にある。
 
-**実行記録**: grove.py と codex_role.py は `codex exec` を `--ephemeral` なしで、`model_reasoning_summary=detailed` を付けて起動する。終わるたびに `scripts/trajectory.py` が Codex の rollout(推論の要約、検索、ツールの呼び出しと出力、トークン数)を作業場所の `trajectory/` に写し、読める形の `trajectory.md` を書く。探索の終わりに `trajectories/index.tsv`(作業場所ごとの推論の要約の数、検索の回数、トークン)を書く。書き直すときは `python3 scripts/trajectory.py export <dir>` を実行する。Claude のサブエージェント(Fable、Opus、Sonnet、Haiku)の記録は Claude Code のセッションの記録に残る。本体は起動した id と出力のパスを `docs/agents.md` に 1 行ずつ書く。
+**実行記録**: `grove.py` と `role.py` が起動した子(Codex、`claude-cli`、`agy`)は、終わるたびに `scripts/trajectory.py` が自動で記録を作業場所の `trajectory/` に写し、同じ形の `trajectory.jsonl` と読める形の `trajectory.md` を書く。Agent ツールで起動した役(Fable、Opus、Sonnet、Haiku)は、終わったら本体が `python3 scripts/trajectory.py claude-agent "$DIR" <name> <agent の id>` で `roles/<name>/` に取り込み、起動した id と出力のパスを `docs/agents.md` に 1 行ずつ書く。探索の終わりに `trajectories/index.tsv`(作業場所ごとのハーネス、推論の要約の数、検索の回数、トークン、費用)を書く。書き直すときは `python3 scripts/trajectory.py export <dir>` を実行する。
+
+## ハーネスごとの操作
+
+共有の `references/` にある記号と操作は、Claude Code では次のとおりに読む。
+
+| 項目 | Claude Code での操作 |
+|---|---|
+| `{skill}` | `~/.claude/skills/grove-insight` |
+| `{skills}` | `~/.claude/skills` |
+| 役の起動 | Agent ツール(`model: "fable"` など、`run_in_background: true`)。`role_backend` が `claude` 以外なら `scripts/role.py` |
+| 同じ文脈で続きを頼む | SendMessage。`role.py` で起動した役は `--resume-from <前の name>` |
+| 背景の実行と待ち方 | Bash の `run_in_background` で起動し、完了通知を待つ |
+| ページを開く | WebFetch |
+| 成果物を渡す | SendUserFile(使えなければ絶対パスを返答に書く) |
 
 詳細は次のファイルにある。必要になった時点で読む。
 
@@ -42,7 +56,7 @@ description: 問いの木を深く伸ばし、集めた事実を一度抽象化�
 - [references/writing.md](references/writing.md): 報告書の型、番号と出典の扱い、文章の規範、執筆の工程
 - [references/output.md](references/output.md): report.md、report.html、PDF の形式
 - [references/thinking.md](references/thinking.md): 思索モード
-- [references/codex_roles.md](references/codex_roles.md): Claude の役を Codex に移すモード(`role_backend: "codex"`)
+- [references/roles.md](references/roles.md): 役を動かすハーネスの切り替え(`role_backend`、`roles`、`scripts/role.py`)
 
 ## 0. 開始前の準備
 
@@ -65,7 +79,7 @@ description: 問いの木を深く伸ばし、集めた事実を一度抽象化�
    - 思索モードの言葉があれば `mode: "think"` にする(thinking.md)
    - 「思慮深く」「理解の深い」「洞察」「本質」「理論的に」は、深さの工程を厚くする指示として読む。予算(runs)を増やすだけで済ませない。T ノードを 3〜4 本にし、論の設計(synthesis.md 3b)を Fable の effort 高めで回し、前提と予測の検証(3c)を省かない
    - 依頼が数理モデルの構築や理論価格の導出を求めるときは、`experiment_model` を `sol`、`experiment_effort` を `high` にし、X ノードで計算させる
-6. 検索役を確かめる(explorer.md 1 節)。使えなければ Haiku に切り替える
+6. 検索役を確かめる(explorer.md 1 節)。Codex が使えなければ `claude-cli`(`claude -p`、既定は Haiku)、`claude -p` も使えなければ Agent ツールの `claude`(pick / ingest)に切り替える。`agy` はユーザーの指示があるときだけ使う
 7. 予算を申告する。例: 「検索役 Luna(high)を最大 100 本・同時 8 本、統合と証拠の束に Terra(high)を節目ごとと枝ごと(ChatGPT サブスク枠)。理論の地図・論の設計・改訂と骨格・構成案に Fable を 2〜3 体、批判的監査と執筆に Opus 2 体、推敲と点検に Sonnet 2 体、要旨の検査に Haiku 1 体(Claude の利用枠)。目安 2.5〜3 時間」。起動時に `python3 scripts/models.py luna terra sol astra` でモデル系統名の解決結果を確かめ、記録には解決後の slug を書く。ユーザーの承認が要る規模(runs 200 超、wall 180 分超)なら、ここで止めて確かめる
 
 ## 1. 第 1 層の問いの設計
@@ -113,7 +127,7 @@ K=1; until [ -f "$DIR/ckpt/$K.md" ] || grep -q FINISHED "$DIR/status.md" || ! ki
 節目ごとに次を行う(synthesis.md 2 節)。
 
 1. `ckpt/<k>.md` を読み、ユーザーに 2〜4 行で現在値を伝える(消化 / 予算、木の深さ、出典数、ETA、次の判断)。区間の事実の向き(支持、反対、文脈)も見る。支持と反対が合わせて 10 件以上あり、反対が 1 割に満たなければ、ckpt に知らせが出る。そのときは 5 で H と C を優先して選ぶ
-2. 統合役(Terra、`scripts/codex_role.py`)をバックグラウンドで起動し、インサイトの木を更新させる。スケジューラは止めない。統合役が前の節目の処理中なら、終わり次第、最新の節目でまとめて統合する
+2. 統合役(Terra、`scripts/role.py`)をバックグラウンドで起動し、インサイトの木を更新させる。スケジューラは止めない。統合役が前の節目の処理中なら、終わり次第、最新の節目でまとめて統合する
 3. 統合役は命題に層(観測 / 機構 / 原理)を付け、原理には予測を登録し、説明できない観測を記録する。T ノードの結果(`ledger/frames.jsonl`)を `ledger/frameworks.json` に取り込む。探して無かった場所を `deadends` に書く。grove.py はそれを語の近い検索役の指示に渡す
 4. 統合役が論の中核に置いた未照合の事実 3〜5 件を、本体が WebFetch で原文と照らし、`grove.py mark` でマークを付ける
 5. 統合役の提案から 6 件以内を選んで `steer.jsonl` に足す。根の問いから外れた枝は `prune` する
