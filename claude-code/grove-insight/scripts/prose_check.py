@@ -188,20 +188,16 @@ def run_yomiyasu(d, lines, nbody):
     lint = os.path.expanduser("~/.claude/skills/yomiyasu/scripts/yomiyasu_lint.py")
     if not os.path.exists(lint):
         return None, f"yomiyasu_lint.py が無い: {lint}"
-    tmp = os.path.join(d, "synthesis", ".prose_check_body.md")
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines[:nbody]) + "\n")
+    # yomiyasu_lint.py は作業フォルダの外のファイルと、名前が点で始まるファイルを読まないので、本文は標準入力で渡す
+    body = "\n".join(lines[:nbody]) + "\n"
+    r = None
     try:
-        r = subprocess.run([sys.executable, lint, "--doc-type", "paper", "--json", tmp], capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
+        r = subprocess.run([sys.executable, lint, "--doc-type", "paper", "--json", "-"], input=body,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
         js = json.loads(r.stdout)
     except Exception as e:
-        return None, f"yomiyasu_lint.py の実行に失敗: {e}"
-    finally:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
+        err = (r.stderr.strip().splitlines() or [""])[-1] if r is not None and r.stderr else ""
+        return None, f"yomiyasu_lint.py の実行に失敗: {e}" + (f"({err})" if err else "")
     c = Counter((f.get("rule"), f.get("severity")) for f in js.get("findings") or [])
     ex = {}
     for f in js.get("findings") or []:
